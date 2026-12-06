@@ -515,7 +515,7 @@ ChatWidget::ChatWidget(
 				ids.push_back(s.msgId);
 			}
 			MakuGram::ConfirmBanMessageSenders(
-				controller(),
+				controller,
 				&session(),
 				ids,
 				crl::guard(this, [=] { clearSelected(); }));
