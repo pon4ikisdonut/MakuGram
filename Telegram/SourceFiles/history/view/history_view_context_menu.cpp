@@ -56,6 +56,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/controls/delete_message_context_action.h"
 #include "ui/controls/who_reacted_context_action.h"
 #include "ui/delayed_activation.h"
+#include "makugram/makugram_ban_tools.h"
+#include "makugram/makugram_lang.h"
+#include "makugram/makugram_settings.h"
 #include "ui/dynamic_image.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/boxes/edit_factcheck_box.h"
@@ -1248,6 +1251,41 @@ bool AddDeleteMessageAction(
 	return true;
 }
 
+void AddBanSelectedSendersAction(
+		not_null<Ui::PopupMenu*> menu,
+		const ContextMenuRequest &request,
+		not_null<ListWidget*> list) {
+	if (!request.overSelection || request.selectedItems.empty()) {
+		return;
+	}
+	const auto session = &request.navigation->session();
+	const auto owner = &session->data();
+	auto seen = base::flat_set<std::pair<PeerId, PeerId>>();
+	for (const auto &selected : request.selectedItems) {
+		const auto item = owner->message(selected.msgId);
+		if (!item || !MakuGram::CanBanMessageAuthor(item)) {
+			continue;
+		}
+		seen.emplace(item->history()->peer->id, item->from()->id);
+	}
+	if (seen.empty()) {
+		return;
+	}
+	const auto count = int(seen.size());
+	const auto text = MakuGram::Tr::Get(
+		QString::fromUtf8("Забанить авторов (%1) без удаления").arg(count),
+		u"Ban authors (%1) without deleting"_q.arg(count));
+	auto ids = ExtractIdsList(request.selectedItems);
+	const auto navigation = request.navigation;
+	menu->addAction(text, crl::guard(list, [=] {
+		MakuGram::ConfirmBanMessageSenders(
+			navigation,
+			session,
+			ids,
+			crl::guard(list, [=] { list->cancelSelection(); }));
+	}), &st::menuIconBlock);
+}
+
 void AddDeleteAction(
 		not_null<Ui::PopupMenu*> menu,
 		const ContextMenuRequest &request,
@@ -1255,6 +1293,7 @@ void AddDeleteAction(
 	if (!AddDeleteSelectedAction(menu, request, list)) {
 		AddDeleteMessageAction(menu, request, list);
 	}
+	AddBanSelectedSendersAction(menu, request, list);
 }
 
 void AddDownloadFilesAction(

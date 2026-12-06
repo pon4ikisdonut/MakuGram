@@ -54,6 +54,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/toast/toast.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_utilities.h"
+#include "makugram/makugram_ban_tools.h"
+#include "makugram/makugram_lang.h"
+#include "makugram/makugram_settings.h"
 #include "ui/widgets/chat_filters_tabs_strip.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/checkbox.h"
@@ -527,6 +530,7 @@ private:
 	void addToggleHiddenUser();
 	void addToggleFullHiddenUser();
 	void addBanFromChannel();
+	void addBanExceptSelected();
 	void addViewDiscussion();
 	void addDirectMessages();
 	void addToggleTopicClosed();
@@ -1351,6 +1355,22 @@ void Filler::addToggleFullHiddenUser() {
 			controller->clearSectionStack();
 		}
 	}, isFullHidden ? &st::menuIconShowInChat : &st::menuIconBlock);
+}
+
+void Filler::addBanExceptSelected() {
+	const auto channel = _peer->asChannel();
+	if (!channel || !channel->canBanMembers()) {
+		return;
+	}
+	const auto controller = _controller;
+	_addAction(
+		MakuGram::Tr::Get(
+			QString::fromUtf8("Забанить всех, кроме выбранных..."),
+			u"Ban all except selected..."_q),
+		[=] {
+			MakuGram::ShowBanExceptSelectedBox(controller, channel);
+		},
+		&st::menuIconBlock);
 }
 
 void Filler::addBanFromChannel() {
@@ -2308,6 +2328,7 @@ void Filler::fillContextMenuActions() {
 		addToggleFullHiddenUser();
 	}
 	addBanFromChannel();
+	addBanExceptSelected();
 	addClearHistory();
 	addMassDeleteMyMessages();
 	addDeleteChat();
@@ -2369,6 +2390,7 @@ void Filler::fillProfileActions() {
 	addToggleHiddenUser();
 	addToggleFullHiddenUser();
 	addBanFromChannel();
+	addBanExceptSelected();
 	addReport();
 	addLeaveChat();
 	addDeleteContact();

@@ -375,6 +375,9 @@ public:
 	[[nodiscard]] bool wasFullUpdated() const {
 		return (_lastFullUpdate != 0);
 	}
+	[[nodiscard]] crl::time lastFullUpdate() const {
+		return _lastFullUpdate;
+	}
 
 	[[nodiscard]] int nameVersion() const;
 	[[nodiscard]] const QString &name() const;

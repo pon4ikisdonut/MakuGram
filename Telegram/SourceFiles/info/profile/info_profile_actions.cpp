@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "makugram/makugram_settings.h"
 #include "makugram/makugram_details.h"
 #include "makugram/makugram_lang.h"
+#include "makugram/makugram_ban_tools.h"
 
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_participants.h"
@@ -20,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "base/options.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "base/timer.h"
 #include "base/timer_rpl.h"
 #include "base/unixtime.h"
 #include "boxes/choose_filter_box.h"
@@ -3415,6 +3417,43 @@ object_ptr<Ui::RpWidget> SetupChannelMembersAndManage(
 		admins,
 		st::menuIconAdmin,
 		st::infoChannelAdminsIconPosition);
+
+	auto banExceptShown = peer->session().changes().peerFlagsValue(
+		channel,
+		Data::PeerUpdate::Flag::Rights
+	) | rpl::map([=] { return channel->canBanMembers(); });
+	const auto banExceptWrap = result->entity()->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			result->entity(),
+			object_ptr<Ui::VerticalLayout>(result->entity())));
+	banExceptWrap->setDuration(
+		st::infoSlideDuration
+	)->toggleOn(std::move(banExceptShown));
+
+	const auto banExcept = banExceptWrap->entity();
+	AddActionButton(
+		banExcept,
+		rpl::single(MakuGram::Tr::Get(
+			QString::fromUtf8("Забанить всех, кроме выбранных..."),
+			u"Ban all except selected..."_q)),
+		rpl::single(true),
+		[=] {
+			MakuGram::ShowBanExceptSelectedBox(controller, channel);
+		},
+		nullptr);
+	object_ptr<FloatingIcon>(
+		banExcept,
+		st::menuIconBlock,
+		st::infoChannelAdminsIconPosition);
+
+	const auto subscriberRefreshTimer = result->lifetime().make_state<base::Timer>([=] {
+		if (result->isVisible()
+			&& (!channel->lastFullUpdate()
+				|| (crl::now() - channel->lastFullUpdate() >= 900))) {
+			channel->updateFullForced();
+		}
+	});
+	subscriberRefreshTimer->callEach(1000);
 
 	const auto canViewBalance = false
 		|| (channel->flags() & ChannelDataFlag::CanViewRevenue)

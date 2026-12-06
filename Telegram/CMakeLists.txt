@@ -2034,6 +2034,8 @@ PRIVATE
     makugram/settings_makugram.h
     makugram/tg_ws_proxy.cpp
     makugram/tg_ws_proxy.h
+    makugram/makugram_ban_tools.cpp
+    makugram/makugram_ban_tools.h
     settings/sections/settings_main.cpp
     settings/sections/settings_main.h
     settings/settings_recent_searches.cpp
