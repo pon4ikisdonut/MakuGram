@@ -255,9 +255,9 @@ Main::Session &BanExceptSelectedController::session() const {
 
 void BanExceptSelectedController::prepare() {
 	delegate()->peerListSetSearchMode(PeerListSearchMode::Enabled);
-	delegate()->peerListSetTitle(MakuGram::Tr::Get(
+	delegate()->peerListSetTitle(rpl::single(MakuGram::Tr::Get(
 		QString::fromUtf8("Забанить всех, кроме выбранных"),
-		u"Ban all except selected"_q));
+		u"Ban all except selected"_q)));
 
 	auto description = object_ptr<Ui::FlatLabel>(
 		nullptr,
@@ -491,9 +491,9 @@ void ShowBanExceptSelectedBox(
 		std::move(controllerOwned),
 		[=](not_null<PeerListBox*> box) {
 			box->addButton(
-				MakuGram::Tr::Get(
+				rpl::single(MakuGram::Tr::Get(
 					QString::fromUtf8("Забанить остальных"),
-					u"Ban others"_q),
+					u"Ban others"_q)),
 				[=] {
 					const auto selected = box->collectSelectedRows();
 					auto keepIds = base::flat_set<PeerId>();

@@ -124,7 +124,7 @@ TopBarWidget::TopBarWidget(
 , _forward(this, tr::lng_selected_forward(), st::defaultActiveButton)
 , _sendNow(this, tr::lng_selected_send_now(), st::defaultActiveButton)
 , _delete(this, tr::lng_selected_delete(), st::defaultActiveButton)
-, _ban(this, MakuGram::Tr::Get(QString::fromUtf8("Забанить"), u"Ban"_q), st::defaultActiveButton)
+, _ban(this, rpl::single(MakuGram::Tr::Get(QString::fromUtf8("Забанить"), u"Ban"_q)), st::defaultActiveButton)
 , _back(this, st::historyTopBarBack)
 , _cancelChoose(this, st::topBarCloseChoose)
 , _call(this, st::topBarCall)
