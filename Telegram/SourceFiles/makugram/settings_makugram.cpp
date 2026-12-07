@@ -6,8 +6,6 @@ a custom Telegram Desktop client fork.
 #include "makugram/currency_converter.h"
 #include "makugram/makugram_updater.h"
 #include "makugram/makugram_lang.h"
-#include "makugram/tg_ws_proxy.h"
-#include "boxes/connection_box.h"
 
 #include "makugram/makugram_settings.h"
 #include "apiwrap.h"
@@ -1689,89 +1687,6 @@ void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 	}));
 }
 
-void ShowProxySettingsBox(not_null<Window::SessionController*> controller) {
-	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
-		box->setWidth(kBoxContentWidth);
-		box->setMaxHeight(kBoxMaxHeight);
-		box->setTitle(Tr::Value(
-			QString::fromUtf8("Прокси и ускорение сети"),
-			u"Proxy & Network Acceleration"_q));
-
-		AddCheckboxRow(
-			box,
-			Tr::Value(
-				QString::fromUtf8("Встроенный TG WS Proxy (WebSocket)"),
-				u"Built-in TG WS Proxy (WebSocket)"_q),
-			MakuGram::Settings::instance().tgWsProxyEnabled(),
-			[=](bool checked) {
-				MakuGram::Settings::instance().setTgWsProxyEnabled(checked);
-				MakuGram::TgWsProxy::instance().applyToProxySettings(checked);
-			},
-			Tr::Value(
-				QString::fromUtf8("Туннелирование MTProto трафика через защищенные WebSocket WSS соединения (Cloudflare) для полного обхода замедлений, фильтрации DPI и блокировок Telegram без использования сторонних VPN."),
-				u"Tunnel MTProto traffic over secure WebSocket WSS connections (Cloudflare) to bypass throttling, DPI filtering, and Telegram blocks without external VPN."_q));
-
-		box->addSkip(st::boxMediumSkip);
-
-		const auto buttonWidth = kBoxContentWidth
-			- st::boxRowPadding.left()
-			- st::boxRowPadding.right();
-
-		const auto updateDomainsBtn = box->addRow(
-			object_ptr<Ui::RoundButton>(
-				box,
-				Tr::Value(
-					QString::fromUtf8("Обновить список прокси с GitHub"),
-					u"Update proxy list from GitHub"_q),
-				st::defaultBoxButton),
-			style::margins(
-				st::boxRowPadding.left(),
-				4,
-				st::boxRowPadding.right(),
-				4));
-		updateDomainsBtn->setFullWidth(buttonWidth);
-		updateDomainsBtn->setFullRadius(true);
-		updateDomainsBtn->setClickedCallback([=] {
-			controller->showToast(Tr::Get(
-				QString::fromUtf8("Обновление списка прокси с GitHub..."),
-				u"Updating proxy list from GitHub..."_q));
-			MakuGram::TgWsProxy::instance().updateDomainsFromGitHub([=](bool success, int count) {
-				if (success) {
-					controller->showToast(Tr::Get(
-						QString::fromUtf8("Список прокси обновлен! Активно доменов: %1").arg(count),
-						QString::fromUtf8("Proxy list updated! Active domains: %1").arg(count)));
-				} else {
-					controller->showToast(Tr::Get(
-						QString::fromUtf8("Не удалось обновить список с GitHub (используются кэшированные домены: %1)").arg(count),
-						QString::fromUtf8("Failed to update from GitHub (using cached domains: %1)").arg(count)));
-				}
-			});
-		});
-
-		const auto nativeProxyBtn = box->addRow(
-			object_ptr<Ui::RoundButton>(
-				box,
-				Tr::Value(
-					QString::fromUtf8("Стандартные настройки прокси Telegram..."),
-					u"Standard Telegram Proxy Settings..."_q),
-				st::defaultBoxButton),
-			style::margins(
-				st::boxRowPadding.left(),
-				4,
-				st::boxRowPadding.right(),
-				4));
-		nativeProxyBtn->setFullWidth(buttonWidth);
-		nativeProxyBtn->setFullRadius(true);
-		nativeProxyBtn->setClickedCallback([=] {
-			ProxiesBoxController::Show(controller);
-		});
-
-		box->addButton(tr::lng_close(), [=] {
-			box->closeBox();
-		});
-	}));
-}
-
 void ShowAboutBox(not_null<Window::SessionController*> controller) {
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setWidth(kBoxContentWidth);
@@ -1784,8 +1699,8 @@ void ShowAboutBox(not_null<Window::SessionController*> controller) {
 			object_ptr<Ui::FlatLabel>(
 				box,
 				Tr::Value(
-					QString::fromUtf8("MakuGramR (Refresh) — форк MakuGram с расширенными возможностями модерации, приватности, встроенным WS-прокси и режимом невидимки."),
-					u"MakuGramR (Refresh) is a fork of MakuGram with advanced moderation, privacy, built-in WS proxy, and ghost mode."_q),
+					QString::fromUtf8("MakuGramR (Refresh) — форк MakuGram с расширенными возможностями модерации, приватности и режимом невидимки."),
+					u"MakuGramR (Refresh) is a fork of MakuGram with advanced moderation, privacy, and ghost mode."_q),
 				st::boxLabel),
 			st::boxRowPadding);
 
@@ -1982,12 +1897,6 @@ void BuildMakuGramSection(SectionBuilder &builder) {
 	});
 
 	builder.addButton({
-		.title = Tr::Value(QString::fromUtf8("Настройки прокси и сети"), u"Proxy & Network Settings"_q),
-		.icon = { &st::menuIconNetwork },
-		.onClick = [=] { ShowProxySettingsBox(controller); },
-		.keywords = { u"proxy"_q, u"прокси"_q, u"vpn"_q, u"впн"_q, u"network"_q, u"сеть"_q, u"ws"_q, u"websocket"_q },
-	},
-	{
 		.title = Tr::Value(QString::fromUtf8("Режим невидимки"), u"Ghost Mode"_q),
 		.icon = { &st::menuIconStealth },
 		.onClick = [=] { ShowGhostModeBox(controller); },

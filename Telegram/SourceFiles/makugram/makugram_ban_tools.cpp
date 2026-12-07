@@ -237,7 +237,7 @@ private:
 	bool _allLoaded = false;
 	Fn<void()> _onAllLoadedCallback;
 	std::vector<std::pair<not_null<UserData*>, ChatRestrictionsInfo>> _loadedParticipants;
-	base::flat_set<UserId> _loadedIds;
+	base::flat_set<PeerId> _loadedIds;
 
 };
 

@@ -210,7 +210,7 @@ jobs:
           cd %TBUILD%\%REPO_NAME%\Telegram
           call configure.bat ^
             x64 ^
-            -D TDESKTOP_API_ID=${{ vars.TDESKTOP_API_ID || '611335' }} ^
+            -D TDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID || '611335' }} ^
             -D TDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'd524b414d21f4d37f08684c1df41ac9c' }} ^
             -D CMAKE_CONFIGURATION_TYPES=Release ^
             -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
@@ -371,7 +371,7 @@ jobs:
             $IMAGE_TAG \
             /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D CMAKE_CONFIGURATION_TYPES=Release \
-            -D TDESKTOP_API_ID=${{ vars.TDESKTOP_API_ID || '611335' }} \
+            -D TDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID || '611335' }} \
             -D TDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'd524b414d21f4d37f08684c1df41ac9c' }} \
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
@@ -584,7 +584,7 @@ jobs:
           export CMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH$(find "$LibrariesPath/local" -mindepth 1 -maxdepth 1 -type d -exec printf ':%s' {} +)"
           cmake -Bbuild . \
             -DCMAKE_BUILD_TYPE=Release \
-            -DTDESKTOP_API_ID=${{ vars.TDESKTOP_API_ID || '611335' }} \
+            -DTDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID || '611335' }} \
             -DTDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'd524b414d21f4d37f08684c1df41ac9c' }} \
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -DDESKTOP_APP_DISABLE_CRASH_REPORTS=ON \

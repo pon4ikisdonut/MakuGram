@@ -7,6 +7,7 @@ a custom Telegram Desktop client fork.
 #include "makugram/makugram_lang.h"
 #include "settings.h"
 #include "core/application.h"
+#include "core/launcher.h"
 
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/labels.h"
@@ -46,6 +47,10 @@ void CleanOldUpdateFiles() {
 	const auto updateDir = cWorkingDir() + u"tupdates/makugram"_q;
 	if (QDir(updateDir).exists()) {
 		QDir(updateDir).removeRecursively();
+	}
+	const auto flagPath = cWorkingDir() + u"tupdates/makugram_updating.flag"_q;
+	if (QFile::exists(flagPath)) {
+		QFile::remove(flagPath);
 	}
 }
 
@@ -161,17 +166,47 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 	}
 
 #ifdef Q_OS_WIN
-	// 3. Fallback: if running from Program Files without admin rights, elevate via UAC PowerShell
+	// 3. Fallback: if running from Program Files without admin rights, elevate via UAC PowerShell.
+	// Relaunch is performed by a detached non-elevated PowerShell watcher started by this
+	// non-elevated process, so the updated MakuGramR.exe never inherits an admin token.
 	const auto psEscape = [](QString s) {
 		return s.replace(u"'"_q, u"''"_q);
 	};
+	const auto encodePsScript = [](const QString &script) {
+		const auto utf16 = script.toStdWString();
+		const auto bytes = QByteArray(
+			reinterpret_cast<const char*>(utf16.data()),
+			int(utf16.size() * sizeof(wchar_t)));
+		return QString::fromLatin1(bytes.toBase64());
+	};
+	const auto psExePath = []() {
+		const auto sysPs = u"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"_q;
+		return QFile::exists(sysPs) ? sysPs : u"powershell.exe"_q;
+	}();
+
+	const auto tupdatesRoot = cWorkingDir() + u"tupdates/"_q;
+	QDir().mkpath(tupdatesRoot);
+	const auto flagPath = tupdatesRoot + u"makugram_updating.flag"_q;
+	{
+		QFile flagFile(flagPath);
+		if (!flagFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			if (outError) {
+				*outError = Tr::Get(
+					u"Не удалось создать временный файл обновления."_q,
+					u"Failed to create temporary update flag file."_q);
+			}
+			return false;
+		}
+		flagFile.write("1");
+	}
+
 	const auto nativeCurrent = psEscape(QDir::toNativeSeparators(currentExe));
 	const auto nativeOld = psEscape(QDir::toNativeSeparators(oldExe));
 	const auto nativeNew = psEscape(QDir::toNativeSeparators(newExePath));
 	const auto nativeModulesSrc = psEscape(QDir::toNativeSeparators(modulesSrc));
 	const auto nativeModulesDst = psEscape(QDir::toNativeSeparators(modulesDst));
 	const auto nativeUpdateDir = psEscape(QDir::toNativeSeparators(updateDir));
-	const auto nativeWorkDir = psEscape(QDir::toNativeSeparators(cWorkingDir()));
+	const auto nativeFlag = psEscape(QDir::toNativeSeparators(flagPath));
 
 	QString modulesStep;
 	if (hasModulesSrc) {
@@ -184,19 +219,54 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 			.arg(nativeModulesDst);
 	}
 
-	const auto script = QString(
-		"Start-Sleep -Milliseconds 1200; "
+	const auto elevatedScript = QString(
+		"$flag = '%7'; "
+		"try { "
+		"for ($i = 0; $i -lt 50; $i++) { "
+		"if (!(Get-Process -Id %1 -ErrorAction SilentlyContinue)) { break }; "
+		"Start-Sleep -Milliseconds 200 "
+		"}; "
+		"if (Get-Process -Id %1 -ErrorAction SilentlyContinue) { "
 		"Stop-Process -Id %1 -Force -ErrorAction SilentlyContinue; "
-		"Start-Sleep -Milliseconds 300; "
+		"Start-Sleep -Milliseconds 300 "
+		"}; "
+		"$movedOld = $false; "
+		"for ($i = 0; $i -lt 15; $i++) { "
 		"if (Test-Path -LiteralPath '%3') { Remove-Item -LiteralPath '%3' -Force -ErrorAction SilentlyContinue }; "
-		"Move-Item -LiteralPath '%2' -Destination '%3' -Force; "
-		"Move-Item -LiteralPath '%4' -Destination '%2' -Force; "
+		"try { "
+		"Move-Item -LiteralPath '%2' -Destination '%3' -Force -ErrorAction Stop; "
+		"$movedOld = $true; break "
+		"} catch { "
+		"if ($i -eq 14) { throw }; "
+		"Start-Sleep -Milliseconds 300 "
+		"} "
+		"}; "
+		"$copiedNew = $false; "
+		"for ($i = 0; $i -lt 15; $i++) { "
+		"try { "
+		"Copy-Item -LiteralPath '%4' -Destination '%2' -Force -ErrorAction Stop; "
+		"$copiedNew = $true; break "
+		"} catch { "
+		"if ($i -eq 14) { "
+		"if ($movedOld -and !(Test-Path -LiteralPath '%2') -and (Test-Path -LiteralPath '%3')) { "
+		"Move-Item -LiteralPath '%3' -Destination '%2' -Force -ErrorAction SilentlyContinue "
+		"}; "
+		"throw "
+		"}; "
+		"Start-Sleep -Milliseconds 300 "
+		"} "
+		"}; "
+		"if ($copiedNew) { "
 		"%5"
-		"if (Test-Path -LiteralPath '%6') { Remove-Item -LiteralPath '%6' -Recurse -Force -ErrorAction SilentlyContinue }; "
-		"if (Get-Process -Name explorer -ErrorAction SilentlyContinue) { "
-		"Start-Process -FilePath 'explorer.exe' -ArgumentList ('\"' + '%2' + '\"') "
-		"} else { "
-		"Start-Process -FilePath '%2' -ArgumentList @('-workdir', '%7') "
+		"for ($i = 0; $i -lt 5; $i++) { "
+		"if (!(Test-Path -LiteralPath '%3')) { break }; "
+		"Remove-Item -LiteralPath '%3' -Force -ErrorAction SilentlyContinue; "
+		"Start-Sleep -Milliseconds 200 "
+		"}; "
+		"if (Test-Path -LiteralPath '%6') { Remove-Item -LiteralPath '%6' -Recurse -Force -ErrorAction SilentlyContinue } "
+		"} "
+		"} finally { "
+		"if (Test-Path -LiteralPath $flag) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue } "
 		"}")
 		.arg(quint64(GetCurrentProcessId()))
 		.arg(nativeCurrent)
@@ -204,26 +274,71 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 		.arg(nativeNew)
 		.arg(modulesStep)
 		.arg(nativeUpdateDir)
-		.arg(nativeWorkDir);
+		.arg(nativeFlag);
 
-	const auto utf16 = script.toStdWString();
-	const auto bytes = QByteArray(reinterpret_cast<const char*>(utf16.data()), int(utf16.size() * sizeof(wchar_t)));
-	const auto encodedScript = QString::fromLatin1(bytes.toBase64());
-	const auto args = QString("-NoProfile -WindowStyle Hidden -EncodedCommand %1").arg(encodedScript);
+	const auto elevatedArgs = QString("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand %1")
+		.arg(encodePsScript(elevatedScript))
+		.toStdWString();
+	const auto psExeW = psExePath.toStdWString();
 
-	const auto res = ShellExecuteW(
-		nullptr,
-		L"runas",
-		L"powershell.exe",
-		reinterpret_cast<const wchar_t*>(args.utf16()),
-		nullptr,
-		SW_HIDE);
+	SHELLEXECUTEINFOW sei = { sizeof(sei) };
+	sei.fMask = SEE_MASK_FLAG_NO_UI;
+	sei.lpVerb = L"runas";
+	sei.lpFile = psExeW.c_str();
+	sei.lpParameters = elevatedArgs.c_str();
+	sei.nShow = SW_HIDE;
 
-	if (reinterpret_cast<INT_PTR>(res) > 32) {
+	if (ShellExecuteExW(&sei)) {
+		const auto stripTrailingSlash = [](QString p) {
+			while (p.size() > 3 && (p.endsWith('\\') || p.endsWith('/'))) {
+				p.chop(1);
+			}
+			return p;
+		};
+		QString launchArgs = u"-noupdate"_q;
+		if (Core::Launcher::Instance().customWorkingDir()) {
+			const auto workDirClean = stripTrailingSlash(QDir::toNativeSeparators(cWorkingDir()));
+			launchArgs += QString(" -workdir \"%1\"").arg(workDirClean);
+		}
+		if (cDataFile() != u"data"_q) {
+			launchArgs += QString(" -key \"%1\"").arg(cDataFile());
+		}
+
+		const auto relaunchScript = QString(
+			"$flag = '%1'; "
+			"for ($i = 0; $i -lt 300; $i++) { "
+			"if (!(Test-Path -LiteralPath $flag)) { break }; "
+			"Start-Sleep -Milliseconds 200 "
+			"}; "
+			"if (Test-Path -LiteralPath $flag) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue }; "
+			"$psi = New-Object System.Diagnostics.ProcessStartInfo; "
+			"$psi.FileName = '%2'; "
+			"$psi.WorkingDirectory = '%3'; "
+			"$psi.Arguments = '%4'; "
+			"$psi.UseShellExecute = $true; "
+			"[System.Diagnostics.Process]::Start($psi) | Out-Null")
+			.arg(nativeFlag)
+			.arg(nativeCurrent)
+			.arg(psEscape(stripTrailingSlash(QDir::toNativeSeparators(cExeDir()))))
+			.arg(psEscape(launchArgs));
+
+		QProcess::startDetached(
+			psExePath,
+			{
+				u"-NoProfile"_q,
+				u"-NonInteractive"_q,
+				u"-WindowStyle"_q,
+				u"Hidden"_q,
+				u"-EncodedCommand"_q,
+				encodePsScript(relaunchScript),
+			});
+
 		cSetRestarting(false);
 		Core::Quit();
 		return true;
 	}
+
+	QFile::remove(flagPath);
 #endif
 
 	if (outError) {
