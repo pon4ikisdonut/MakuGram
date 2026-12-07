@@ -13,6 +13,7 @@ a custom Telegram Desktop client fork.
 #include "apiwrap.h"
 #include "base/event_filter.h"
 #include "core/click_handler_types.h"
+#include "core/version.h"
 #include "data/data_changes.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
@@ -131,7 +132,7 @@ private:
 	void setupContent();
 };
 
-void AddCheckboxRow(
+Ui::Checkbox *AddCheckboxRow(
 		not_null<Ui::GenericBox*> box,
 		rpl::producer<QString> title,
 		bool checked,
@@ -179,6 +180,7 @@ void AddCheckboxRow(
 			return base::EventFilterResult::Continue;
 		});
 	}
+	return cb;
 }
 
 void ShowSpamFilterBox(not_null<Window::SessionController*> controller) {
@@ -318,6 +320,9 @@ struct HiddenUsersBoxConfig {
 	auto clean = identifier.trimmed().toLower();
 	if (clean.startsWith('@')) {
 		clean.remove(0, 1);
+	}
+	if (clean.isEmpty()) {
+		return nullptr;
 	}
 	bool ok = false;
 	if (const auto rawId = clean.toULongLong(&ok); ok && rawId > 0) {
@@ -501,8 +506,20 @@ void ShowHiddenUsersManagerBox(
 						st::boxRowPadding.right(),
 						8));
 				const auto state = card->lifetime().make_state<CardState>();
-				constexpr auto kCardHeight = 66;
-				card->resize(card->width(), kCardHeight);
+				const auto &titleFont = st::semiboldTextStyle.font;
+				const auto &subFont = st::defaultTextStyle.font;
+				const auto &dateFont = st::boxDividerLabel.style.font;
+				constexpr auto kLineGap = 1;
+				const auto totalTextHeight = titleFont->height
+					+ kLineGap
+					+ subFont->height
+					+ kLineGap
+					+ dateFont->height;
+				const auto cardHeight = std::max(82, totalTextHeight + 14);
+				const auto titleTop = (cardHeight - totalTextHeight) / 2;
+				const auto subTop = titleTop + titleFont->height + kLineGap;
+				const auto dateTop = subTop + subFont->height + kLineGap;
+				card->resize(card->width(), cardHeight);
 
 				const auto removeBtn = Ui::CreateChild<Ui::IconButton>(
 					card,
@@ -556,23 +573,25 @@ void ShowHiddenUsersManagerBox(
 					}
 
 					const auto textLeft = kAvatarLeft + kAvatarSize + 12;
-					const auto textRight = card->width() - removeBtn->width() - 14;
+					const auto textRight = card->width() - removeBtn->width() - 10;
 					const auto textWidth = std::max(40, textRight - textLeft);
 
 					QString titleLine;
 					QString subLine;
 					if (peer) {
-						titleLine = peer->rawName().trimmed();
-						if (titleLine.isEmpty()) {
-							titleLine = idText;
-						}
+						const auto rawName = peer->rawName().trimmed();
 						const auto uname = peer->rawUsername().trimmed();
 						const auto rawPeerId = peer->id.value & PeerId::kChatTypeMask;
-						if (!uname.isEmpty()) {
-							subLine = u"@%1 · ID: %2"_q.arg(uname).arg(rawPeerId);
+						if (!rawName.isEmpty() && !uname.isEmpty()) {
+							titleLine = u"%1 (@%2)"_q.arg(rawName, uname);
+						} else if (!rawName.isEmpty()) {
+							titleLine = rawName;
+						} else if (!uname.isEmpty()) {
+							titleLine = u"@%1"_q.arg(uname);
 						} else {
-							subLine = u"ID: %1"_q.arg(rawPeerId);
+							titleLine = idText;
 						}
+						subLine = u"ID: %1"_q.arg(rawPeerId);
 					} else {
 						titleLine = isNumeric
 							? Tr::Get(QString::fromUtf8("Пользователь %1").arg(cleanKey), u"User %1"_q.arg(cleanKey))
@@ -589,28 +608,24 @@ void ShowHiddenUsersManagerBox(
 						QString::fromUtf8("Добавлено: %1").arg(dateValue),
 						u"Added: %1"_q.arg(dateValue));
 
-					const auto &titleFont = st::semiboldTextStyle.font;
-					const auto &subFont = st::defaultTextStyle.font;
-					const auto &dateFont = st::boxDividerLabel.style.font;
-
 					p.setPen(st::windowBoldFg);
 					p.setFont(titleFont);
 					p.drawText(
 						textLeft,
-						10 + titleFont->ascent,
+						titleTop + titleFont->ascent,
 						titleFont->elided(titleLine, textWidth));
 
 					p.setPen(st::windowSubTextFg);
 					p.setFont(subFont);
 					p.drawText(
 						textLeft,
-						29 + subFont->ascent,
+						subTop + subFont->ascent,
 						subFont->elided(subLine, textWidth));
 
 					p.setFont(dateFont);
 					p.drawText(
 						textLeft,
-						47 + dateFont->ascent,
+						dateTop + dateFont->ascent,
 						dateFont->elided(dateLine, textWidth));
 				}, card->lifetime());
 			}
@@ -885,71 +900,6 @@ void ShowPrivacyBox(not_null<Window::SessionController*> controller) {
 		box->setTitle(Tr::Value(
 			QString::fromUtf8("Приватность и безопасность"),
 			u"Privacy & Security"_q));
-
-		AddCheckboxRow(
-			box,
-			Tr::Value(
-				QString::fromUtf8("Режим призрака"),
-				u"Ghost Mode"_q),
-			MakuGram::Settings::instance().ghostMode(),
-			[=](bool checked) {
-				MakuGram::Settings::instance().setGhostMode(checked);
-			},
-			Tr::Value(
-				QString::fromUtf8("Полная невидимость: скрывает онлайн, статус набора текста и выбора стикеров, запрещает отмечать входящие сообщения и истории прочитанными."),
-				u"Complete invisibility: hides online status, typing and sticker choosing, prevents marking messages and stories as read."_q));
-
-		AddCheckboxRow(
-			box,
-			Tr::Value(
-				QString::fromUtf8("Не передавать статус «В сети»"),
-				u"Do not send online status"_q),
-			MakuGram::Settings::instance().ghostHideOnline(),
-			[=](bool checked) {
-				MakuGram::Settings::instance().setGhostHideOnline(checked);
-			},
-			Tr::Value(
-				QString::fromUtf8("Скрывает ваше присутствие в сети (для всех отображается статус «был(а) недавно»)."),
-				u"Hides your online presence (always shows 'last seen recently')."_q));
-
-		AddCheckboxRow(
-			box,
-			Tr::Value(
-				QString::fromUtf8("Не отмечать сообщения прочитанными"),
-				u"Do not mark messages as read"_q),
-			MakuGram::Settings::instance().ghostMarkRead(),
-			[=](bool checked) {
-				MakuGram::Settings::instance().setGhostMarkRead(checked);
-			},
-			Tr::Value(
-				QString::fromUtf8("Входящие сообщения остаются непрочитанными на сервере, собеседник не видит галочки о прочтении."),
-				u"Incoming messages remain unread on the server, the sender will not see read checkmarks."_q));
-
-		AddCheckboxRow(
-			box,
-			Tr::Value(
-				QString::fromUtf8("Анонимный просмотр историй"),
-				u"Anonymous story viewing"_q),
-			MakuGram::Settings::instance().ghostHideStoriesView(),
-			[=](bool checked) {
-				MakuGram::Settings::instance().setGhostHideStoriesView(checked);
-			},
-			Tr::Value(
-				QString::fromUtf8("Просматривайте истории без отметки и без попадания в список просмотревших."),
-				u"View stories without marking them as viewed and without appearing in viewers list."_q));
-
-		AddCheckboxRow(
-			box,
-			Tr::Value(
-				QString::fromUtf8("Не передавать статус набора текста"),
-				u"Do not send typing status"_q),
-			MakuGram::Settings::instance().hideTypingStatus(),
-			[=](bool checked) {
-				MakuGram::Settings::instance().setHideTypingStatus(checked);
-			},
-			Tr::Value(
-				QString::fromUtf8("Собеседники не будут видеть, когда вы печатаете текст или записываете голосовое/видеосообщение."),
-				u"Others will not see when you are typing or recording voice/video messages."_q));
 
 		AddCheckboxRow(
 			box,
@@ -1264,6 +1214,19 @@ void ShowModerationBox(not_null<Window::SessionController*> controller) {
 		AddCheckboxRow(
 			box,
 			Tr::Value(
+				QString::fromUtf8("Массовый бан авторов выделенных сообщений"),
+				u"Mass ban authors of selected messages"_q),
+			MakuGram::Settings::instance().massBanSelectedMessages(),
+			[=](bool checked) {
+				MakuGram::Settings::instance().setMassBanSelectedMessages(checked);
+			},
+			Tr::Value(
+				QString::fromUtf8("Добавляет кнопку бана в верхнюю панель и контекстное меню при выделении сообщений - позволяет забанить авторов очередью без удаления их сообщений."),
+				u"Adds a Ban button to the selection top bar and context menu to ban selected message authors without deleting their messages."_q));
+
+		AddCheckboxRow(
+			box,
+			Tr::Value(
 				QString::fromUtf8("Бейдж \"Новичок\" в чатах"),
 				u"\"Newbie\" badge in chats"_q),
 			MakuGram::Settings::instance().showNewbieBadge(),
@@ -1339,6 +1302,93 @@ void ShowProfileBox(not_null<Window::SessionController*> controller) {
 			Tr::Value(
 				QString::fromUtf8("Полностью скрывает истории пользователей и каналов: ободки на аватарках, верхнюю панель историй, раздел в профиле и в архиве."),
 				u"Completely hides user and channel stories: rings on avatars, top stories bar, profile and archive sections."_q));
+
+		AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Автообновление счётчика подписчиков (10 сек)"),
+				u"Auto-refresh channel subscribers (10 sec)"_q),
+			MakuGram::Settings::instance().autoRefreshChannelSubscribers(),
+			[=](bool checked) {
+				MakuGram::Settings::instance().setAutoRefreshChannelSubscribers(checked);
+			},
+			Tr::Value(
+				QString::fromUtf8("Автоматически обновляет количество подписчиков открытого канала в шапке и профиле каждые 10 секунд."),
+				u"Automatically refreshes the subscriber count of the open channel in the header and profile every 10 seconds."_q));
+
+		box->addButton(tr::lng_close(), [=] {
+			box->closeBox();
+		});
+	}));
+}
+
+void ShowHiddenUsersCategoryBox(not_null<Window::SessionController*> controller) {
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setWidth(kBoxContentWidth);
+		box->setMaxHeight(kBoxMaxHeight);
+		box->setTitle(Tr::Value(
+			QString::fromUtf8("Скрытие пользователей"),
+			u"Hidden Users"_q));
+
+		AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Скрытые пользователи (спойлер и маска)"),
+				u"Hidden users (spoiler and mask)"_q),
+			MakuGram::Settings::instance().hiddenUsersEnabled(),
+			[=](bool checked) {
+				MakuGram::Settings::instance().setHiddenUsersEnabled(checked);
+			},
+			Tr::Value(
+				QString::fromUtf8("Маскирует выбранных пользователей под именем \"Скрытый пользователь\" с аватаркой удалённого аккаунта, прячет их текст и медиа под спойлер и глушит уведомления (без блокировки в Telegram)."),
+				u"Masks selected users as \"Hidden User\" with a deleted account avatar, hides their text and media under a spoiler, and suppresses notifications (without blocking in Telegram)."_q),
+			0);
+
+		const auto hiddenUsersBtn = box->addRow(
+			object_ptr<Ui::RoundButton>(
+				box,
+				Tr::Value(
+					QString::fromUtf8("Настроить скрытых пользователей..."),
+					u"Configure hidden users..."_q),
+				st::defaultBoxButton),
+			style::margins(
+				st::boxRowPadding.left(),
+				9,
+				st::boxRowPadding.right(),
+				st::boxMediumSkip));
+		hiddenUsersBtn->setClickedCallback([=] {
+			ShowHiddenUsersBox(controller);
+		});
+
+		AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Полное скрытие пользователей (исчезновение)"),
+				u"Full hide users (vanish)"_q),
+			MakuGram::Settings::instance().fullHiddenUsersEnabled(),
+			[=](bool checked) {
+				MakuGram::Settings::instance().setFullHiddenUsersEnabled(checked);
+			},
+			Tr::Value(
+				QString::fromUtf8("Полностью убирает выбранных пользователей из списка чатов, поиска и списка участников, а их сообщения, ответы, статусы набора и уведомления вообще не отображает (без блокировки в Telegram)."),
+				u"Completely removes selected users from the chat list, search, and member lists, and hides all their messages, replies, typing indicators, and notifications (without blocking in Telegram)."_q),
+			0);
+
+		const auto fullHiddenUsersBtn = box->addRow(
+			object_ptr<Ui::RoundButton>(
+				box,
+				Tr::Value(
+					QString::fromUtf8("Настроить полностью скрытых..."),
+					u"Configure full-hidden..."_q),
+				st::defaultBoxButton),
+			style::margins(
+				st::boxRowPadding.left(),
+				9,
+				st::boxRowPadding.right(),
+				st::boxMediumSkip));
+		fullHiddenUsersBtn->setClickedCallback([=] {
+			ShowFullHiddenUsersBox(controller);
+		});
 
 		box->addButton(tr::lng_close(), [=] {
 			box->closeBox();
@@ -1478,6 +1528,140 @@ void ShowAppearanceBox(not_null<Window::SessionController*> controller) {
 	}));
 }
 
+void ShowGhostModeBox(not_null<Window::SessionController*> controller) {
+	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setWidth(kBoxContentWidth);
+		box->setMaxHeight(kBoxMaxHeight);
+		box->setTitle(Tr::Value(
+			QString::fromUtf8("Режим невидимки"),
+			u"Ghost Mode"_q));
+
+		const auto syncing = std::make_shared<bool>(false);
+		auto cbOnline = std::make_shared<QPointer<Ui::Checkbox>>();
+		auto cbRead = std::make_shared<QPointer<Ui::Checkbox>>();
+		auto cbTyping = std::make_shared<QPointer<Ui::Checkbox>>();
+		auto cbStories = std::make_shared<QPointer<Ui::Checkbox>>();
+		auto cbMaster = std::make_shared<QPointer<Ui::Checkbox>>();
+
+		const auto master = AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Включить полный режим невидимки"),
+				u"Enable full Ghost Mode"_q),
+			MakuGram::Settings::instance().ghostMode(),
+			[=](bool checked) {
+				if (*syncing) {
+					return;
+				}
+				*syncing = true;
+				auto &s = MakuGram::Settings::instance();
+				s.setGhostMode(checked);
+				s.setGhostHideOnline(checked);
+				s.setGhostMarkRead(checked);
+				s.setHideTypingStatus(checked);
+				s.setGhostHideStoriesView(checked);
+				if (const auto w = cbOnline->data()) w->setChecked(checked);
+				if (const auto w = cbRead->data()) w->setChecked(checked);
+				if (const auto w = cbTyping->data()) w->setChecked(checked);
+				if (const auto w = cbStories->data()) w->setChecked(checked);
+				*syncing = false;
+			},
+			Tr::Value(
+				QString::fromUtf8("Включает сразу все параметры невидимки ниже в один клик. Вы также можете настроить каждый пункт отдельно."),
+				u"Enables all Ghost Mode options below in one click. You can also toggle each option individually."_q));
+		*cbMaster = master;
+
+		const auto syncSubOptions = [=] {
+			auto &s = MakuGram::Settings::instance();
+			const auto onlineOn = cbOnline->data() && cbOnline->data()->checked();
+			const auto readOn = cbRead->data() && cbRead->data()->checked();
+			const auto typingOn = cbTyping->data() && cbTyping->data()->checked();
+			const auto storiesOn = cbStories->data() && cbStories->data()->checked();
+			const auto allOn = onlineOn && readOn && typingOn && storiesOn;
+			*syncing = true;
+			s.setGhostHideOnline(onlineOn);
+			s.setGhostMarkRead(readOn);
+			s.setHideTypingStatus(typingOn);
+			s.setGhostHideStoriesView(storiesOn);
+			if (s.ghostMode() != allOn) {
+				s.setGhostMode(allOn);
+			}
+			if (const auto m = cbMaster->data(); m && m->checked() != allOn) {
+				m->setChecked(allOn);
+			}
+			*syncing = false;
+		};
+
+		*cbOnline = AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Не передавать статус \"В сети\""),
+				u"Don't send \"Online\" status"_q),
+			MakuGram::Settings::instance().ghostHideOnline(),
+			[=](bool) {
+				if (*syncing) {
+					return;
+				}
+				syncSubOptions();
+			},
+			Tr::Value(
+				QString::fromUtf8("Собеседники всегда видят статус \"был(а) недавно\", даже когда окно активно или вы отправляете сообщения."),
+				u"Others always see \"last seen recently\", even while the window is active or when sending messages."_q));
+
+		*cbRead = AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Не отмечать сообщения прочитанными"),
+				u"Don't mark messages as read"_q),
+			MakuGram::Settings::instance().ghostMarkRead(),
+			[=](bool) {
+				if (*syncing) {
+					return;
+				}
+				syncSubOptions();
+			},
+			Tr::Value(
+				QString::fromUtf8("Входящие сообщения, голосовые и видеокружки остаются непрочитанными и непрослушанными на сервере."),
+				u"Incoming messages, voice messages, and video notes remain unread and unplayed on the server."_q));
+
+		*cbTyping = AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Не передавать статус набора текста"),
+				u"Don't send typing status"_q),
+			MakuGram::Settings::instance().hideTypingStatus(),
+			[=](bool) {
+				if (*syncing) {
+					return;
+				}
+				syncSubOptions();
+			},
+			Tr::Value(
+				QString::fromUtf8("Собеседники не будут видеть, когда вы печатаете текст, выбираете стикер или записываете голосовое/видеосообщение."),
+				u"Others will not see when you are typing, choosing a sticker, or recording a voice/video message."_q));
+
+		*cbStories = AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Анонимный просмотр историй"),
+				u"Anonymous story viewing"_q),
+			MakuGram::Settings::instance().ghostHideStoriesView(),
+			[=](bool) {
+				if (*syncing) {
+					return;
+				}
+				syncSubOptions();
+			},
+			Tr::Value(
+				QString::fromUtf8("Просмотр историй пользователей и каналов без отметки о просмотре и без попадания в список зрителей."),
+				u"View user and channel stories without sending read receipts or appearing in the viewer list."_q));
+
+		box->addButton(tr::lng_close(), [=] {
+			box->closeBox();
+		});
+	}));
+}
+
 void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setWidth(kBoxContentWidth);
@@ -1496,8 +1680,8 @@ void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 				MakuGram::Settings::instance().setStreamerMode(checked);
 			},
 			Tr::Value(
-				QString::fromUtf8("Скрывает номера телефонов, расчетную дату регистрации и числовой ID профилей, а также размывает все аватарки пользователей и каналов во всем приложении для защиты личных данных при записи видео, демонстрации экрана или стриминге."),
-				u"Hides phone numbers, estimated registration date, and profile IDs, and blurs all user and channel avatars across the app to protect personal data during streaming or screen recording."_q));
+				QString::fromUtf8("Скрывает номера телефонов и числовой ID профилей, а также размывает все аватарки пользователей и каналов во всём приложении для защиты личных данных при записи видео, демонстрации экрана или стриминге."),
+				u"Hides phone numbers and profile IDs, and blurs all user and channel avatars across the app to protect personal data during streaming or screen recording."_q));
 
 		box->addButton(tr::lng_close(), [=] {
 			box->closeBox();
@@ -1611,12 +1795,14 @@ void ShowAboutBox(not_null<Window::SessionController*> controller) {
 			object_ptr<Ui::FlatLabel>(
 				box,
 				Tr::Value(
-					QString::fromUtf8("Версия: %1 (Сборка #%2)\nАвтор (Refresh): pon4ikisdonut\nАвтор (Original MakuGram): Mark Adderly")
+					QString::fromUtf8("Версия: %1 (Сборка #%2, Telegram Desktop %3)\nАвтор (Refresh): pon4ikisdonut\nАвтор (Original MakuGram): Mark Adderly")
 						.arg(MakuGram::kVersion)
-						.arg(MakuGram::kBuildNumber),
-					QString::fromUtf8("Version: %1 (Build #%2)\nAuthor (Refresh): pon4ikisdonut\nAuthor (Original MakuGram): Mark Adderly")
+						.arg(MakuGram::kBuildNumber)
+						.arg(AppVersionStr),
+					QString::fromUtf8("Version: %1 (Build #%2, Telegram Desktop %3)\nAuthor (Refresh): pon4ikisdonut\nAuthor (Original MakuGram): Mark Adderly")
 						.arg(MakuGram::kVersion)
-						.arg(MakuGram::kBuildNumber)),
+						.arg(MakuGram::kBuildNumber)
+						.arg(AppVersionStr)),
 				st::boxLabel),
 			st::boxRowPadding);
 
@@ -1771,7 +1957,14 @@ void BuildMakuGramSection(SectionBuilder &builder) {
 		.title = Tr::Value(QString::fromUtf8("Профиль и информация"), u"Profile & Info"_q),
 		.icon = { &st::menuIconProfile },
 		.onClick = [=] { ShowProfileBox(controller); },
-		.keywords = { u"id"_q, u"profile"_q, u"stories"_q, u"профиль"_q, u"айди"_q, u"сторис"_q, u"истории"_q },
+		.keywords = { u"id"_q, u"profile"_q, u"stories"_q, u"subscribers"_q, u"профиль"_q, u"айди"_q, u"сторис"_q, u"истории"_q, u"подписчики"_q },
+	});
+
+	builder.addButton({
+		.title = Tr::Value(QString::fromUtf8("Скрытие пользователей"), u"Hidden Users"_q),
+		.icon = { &st::menuIconSpoiler },
+		.onClick = [=] { ShowHiddenUsersCategoryBox(controller); },
+		.keywords = { u"hidden"_q, u"hide"_q, u"spoiler"_q, u"vanish"_q, u"users"_q, u"скрытие"_q, u"скрытые"_q, u"спойлер"_q, u"пользователи"_q },
 	});
 
 	builder.addButton({
@@ -1793,6 +1986,12 @@ void BuildMakuGramSection(SectionBuilder &builder) {
 		.icon = { &st::menuIconNetwork },
 		.onClick = [=] { ShowProxySettingsBox(controller); },
 		.keywords = { u"proxy"_q, u"прокси"_q, u"vpn"_q, u"впн"_q, u"network"_q, u"сеть"_q, u"ws"_q, u"websocket"_q },
+	},
+	{
+		.title = Tr::Value(QString::fromUtf8("Режим невидимки"), u"Ghost Mode"_q),
+		.icon = { &st::menuIconStealth },
+		.onClick = [=] { ShowGhostModeBox(controller); },
+		.keywords = { u"ghost"_q, u"offline"_q, u"typing"_q, u"read"_q, u"stories"_q, u"невидимка"_q, u"призрак"_q, u"офлайн"_q, u"тайпинг"_q, u"прочитано"_q },
 	});
 
 	builder.addButton({
@@ -1806,7 +2005,7 @@ void BuildMakuGramSection(SectionBuilder &builder) {
 		.title = Tr::Value(QString::fromUtf8("О клиенте MakuGramR"), u"About MakuGramR"_q),
 		.icon = { &st::menuIconInfo },
 		.onClick = [=] { ShowAboutBox(controller); },
-		.keywords = { u"about"_q, u"makugram"_q, u"makugramr"_q, u"version"_q, u"версия"_q, u"информация"_q },
+		.keywords = { u"about"_q, u"makugram"_q, u"makugramr"_q, u"version"_q, u"версия"_q, u"информация"_q, u"pon4ikisdonut"_q },
 	});
 
 	builder.addDivider();

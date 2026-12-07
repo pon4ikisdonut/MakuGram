@@ -19,6 +19,7 @@ a custom Telegram Desktop client fork.
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "makugram/makugram_lang.h"
+#include "makugram/makugram_settings.h"
 #include "mtproto/sender.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/text/text_utilities.h"
@@ -385,6 +386,9 @@ std::vector<BanTarget> BanExceptSelectedController::collectTargetsExcept(
 } // namespace
 
 bool CanBanMessageAuthor(not_null<HistoryItem*> item) {
+	if (!Settings::instance().massBanSelectedMessages()) {
+		return false;
+	}
 	const auto peer = item->history()->peer;
 	const auto from = item->from();
 	if (!from || from->isSelf() || from == peer) {
@@ -415,9 +419,13 @@ void ConfirmBanMessageSenders(
 		not_null<Main::Session*> session,
 		const MessageIdsList &ids,
 		Fn<void()> doneCallback) {
+	if (!Settings::instance().massBanSelectedMessages()) {
+		return;
+	}
 	const auto owner = &session->data();
 	auto seen = base::flat_set<std::pair<PeerId, PeerId>>();
 	auto targets = std::vector<BanTarget>();
+	targets.reserve(ids.size());
 	for (const auto &fullId : ids) {
 		const auto item = owner->message(fullId);
 		if (!item || !CanBanMessageAuthor(item)) {

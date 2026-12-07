@@ -61,6 +61,14 @@ public:
 	void setMassJoinRequests(bool enabled);
 	[[nodiscard]] rpl::producer<bool> massJoinRequestsChanges() const;
 
+	[[nodiscard]] bool massBanSelectedMessages() const;
+	void setMassBanSelectedMessages(bool enabled);
+	[[nodiscard]] rpl::producer<bool> massBanSelectedMessagesChanges() const;
+
+	[[nodiscard]] bool autoRefreshChannelSubscribers() const;
+	void setAutoRefreshChannelSubscribers(bool enabled);
+	[[nodiscard]] rpl::producer<bool> autoRefreshChannelSubscribersChanges() const;
+
 	[[nodiscard]] bool alwaysZoomMediaToScreen() const;
 	void setAlwaysZoomMediaToScreen(bool enabled);
 	[[nodiscard]] rpl::producer<bool> alwaysZoomMediaToScreenChanges() const;
@@ -204,7 +212,6 @@ public:
 	[[nodiscard]] QString tgWsProxyWorker() const;
 	void setTgWsProxyWorker(const QString &worker);
 	[[nodiscard]] rpl::producer<QString> tgWsProxyWorkerChanges() const;
-
 	[[nodiscard]] bool hiddenUsersEnabled() const;
 	void setHiddenUsersEnabled(bool enabled);
 	[[nodiscard]] rpl::producer<bool> hiddenUsersEnabledChanges() const;
@@ -249,6 +256,8 @@ private:
 	bool _hideMessagesFromBlocked = false;
 	bool _quickBanInRequests = false;
 	bool _massJoinRequests = true;
+	bool _massBanSelectedMessages = true;
+	bool _autoRefreshChannelSubscribers = true;
 	bool _alwaysZoomMediaToScreen = true;
 	bool _showExactTime = false;
 	bool _spamFilterEnabled = false;
@@ -299,6 +308,8 @@ private:
 	rpl::event_stream<bool> _hideMessagesFromBlockedChanges;
 	rpl::event_stream<bool> _quickBanInRequestsChanges;
 	rpl::event_stream<bool> _massJoinRequestsChanges;
+	rpl::event_stream<bool> _massBanSelectedMessagesChanges;
+	rpl::event_stream<bool> _autoRefreshChannelSubscribersChanges;
 	rpl::event_stream<bool> _alwaysZoomMediaToScreenChanges;
 	rpl::event_stream<bool> _showExactTimeChanges;
 	rpl::event_stream<bool> _spamFilterEnabledChanges;

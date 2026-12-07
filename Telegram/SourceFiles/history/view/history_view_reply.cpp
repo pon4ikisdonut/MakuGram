@@ -10,6 +10,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "makugram/makugram_lang.h"
 #include "makugram/makugram_settings.h"
 
+#include "makugram/makugram_filter.h"
+#include "makugram/makugram_lang.h"
+
 #include "core/click_handler_types.h"
 #include "core/ui_integration.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -39,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_polls.h"
@@ -60,7 +64,7 @@ constexpr auto kNonExpandedLinesLimit = 5;
 	result.setDevicePixelRatio(ratio);
 
 	auto p = QPainter(&result);
-	PainterHighQualityEnabler hq(p);
+	auto hq = PainterHighQualityEnabler(p);
 
 	p.setOpacity(st::historyPollRadioOpacity);
 
@@ -92,7 +96,7 @@ template <typename PaintShape>
 	result.setDevicePixelRatio(ratio);
 
 	auto p = QPainter(&result);
-	PainterHighQualityEnabler hq(p);
+	auto hq = PainterHighQualityEnabler(p);
 
 	const auto rect = QRectF(line, line, diameter, diameter).marginsRemoved(
 		QMarginsF(line / 2., line / 2., line / 2., line / 2.));
@@ -436,7 +440,7 @@ void Reply::update(
 		.session = &view->history()->session(),
 		.repaint = repaint,
 	}));
-	auto text = (isFullHiddenReply || isPartialHiddenReply)
+	const auto text = (isFullHiddenReply || isPartialHiddenReply)
 		? TextWithEntities{
 			.text = MakuGram::Tr::Get(
 				QString::fromUtf8("Сообщение скрыто"),
@@ -624,9 +628,7 @@ QString Reply::senderName(
 		not_null<PeerData*> peer,
 		bool shorten) const {
 	if (MakuGram::IsUserFullHidden(peer) || MakuGram::IsUserHidden(peer)) {
-		return MakuGram::Tr::Get(
-			QString::fromUtf8("Скрытый пользователь"),
-			u"Hidden User"_q);
+		return MakuGram::HiddenUserName();
 	}
 	const auto user = shorten ? peer->asUser() : nullptr;
 	return user ? user->firstName : peer->name();

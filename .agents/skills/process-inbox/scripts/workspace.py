@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import xml.parsers.expat
 
 
@@ -103,6 +104,17 @@ BUILD_LOCK_PROCESS_NAMES = {
 }
 # mspdbsrv.exe idles on after the build it served; its CPU still counts
 HOST_LOAD_BUILD_TOOLS = BUILD_LOCK_PROCESS_NAMES - {"mspdbsrv.exe"}
+COMPILE_ERROR_MARK_PATTERN = re.compile(r"\berror C[0-9]+")
+COMPILE_ERROR_PATTERN = re.compile(
+	r"\s*(?:(?P<stream>[0-9]+)>)?(?P<file>.+?)(?:\([0-9]+(?:,[0-9]+)*\))?"
+	r"\s*:\s*(?:fatal )?error C[0-9]+\s*:.*"
+	r"\[(?P<project>[^\[\]]+\.vcxproj)\]\s*"
+)
+COMPILE_SOURCE_PATTERN = re.compile(
+	r"\s*(?:(?P<stream>[0-9]+)>)?\s*"
+	r"\(compiling source file '(?P<source>.+)'\)\s*"
+)
+COMPILED_SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 # Xcode's build services can idle on like mspdbsrv.exe, so only their CPU counts
 HOST_LOAD_MACOS_BUILD_TOOLS = {
 	"clang",
@@ -128,6 +140,9 @@ HOST_LOAD_TOP = 3
 HOST_LOAD_SAMPLES_FILE = "host_load_samples.jsonl"
 RELAUNCH_POLL_INTERVAL = 0.5
 FILETIME_UNIX_EPOCH_SECONDS = 11644473600
+BUILD_RESERVATION_FILE = "build-reservation.json"
+BUILD_RESERVATION_MAX_SECONDS = 1200.0
+BUILD_RESERVATION_POLL_INTERVAL = 1.0
 
 
 class WorkspaceError(RuntimeError):
@@ -221,6 +236,15 @@ def read_machine_tag(root):
 	return value
 
 
+def ai_main_path(root, explicit=None):
+	value = explicit or os.environ.get("AI_TDESKTOP_ROOT")
+	return (
+		Path(value).expanduser().resolve()
+		if value
+		else (root.parent / "ai-tdesktop").resolve()
+	)
+
+
 def repository_config(args, create=False):
 	root = source_root(args.source_root)
 	machine = read_machine_tag(root)
@@ -230,12 +254,7 @@ def repository_config(args, create=False):
 			f"Invalid checkout folder {checkout!r}; use lowercase letters, digits, and hyphens."
 		)
 
-	main_value = args.ai_main or os.environ.get("AI_TDESKTOP_ROOT")
-	main = (
-		Path(main_value).expanduser().resolve()
-		if main_value
-		else (root.parent / "ai-tdesktop").resolve()
-	)
+	main = ai_main_path(root, args.ai_main)
 	worktrees_value = args.worktrees_root or os.environ.get(
 		"AI_TDESKTOP_WORKTREES_ROOT"
 	)
@@ -2182,7 +2201,7 @@ def delete_source_refs(config, task_id, retain_implementation=False):
 		if resolved_ref(source, value) is not None:
 			run_git(source, "update-ref", "-d", value)
 	if not retain_implementation:
-		clear_module_shared_refs(source, task_id)
+		clear_module_sync_refs(source, task_id)
 
 
 def transfer_source_refs(config, source_task, target_task):
@@ -2203,10 +2222,11 @@ def transfer_source_refs(config, source_task, target_task):
 		else:
 			run_git(source, "update-ref", target, value)
 	for module in recorded_modules(source, source_task):
-		set_task_ref(
-			module, target_task, "shared", task_ref(module, source_task, "shared"),
-		)
-		set_task_ref(module, source_task, "shared", None)
+		for name in PROJECT_SYNC_REFS:
+			set_task_ref(
+				module, target_task, name, task_ref(module, source_task, name),
+			)
+			set_task_ref(module, source_task, name, None)
 
 
 def command_source_begin(args):
@@ -2395,18 +2415,18 @@ def gitlink_changes(repo, commit):
 	return result
 
 
-def submodule_ranges(source, older, commits):
+def submodule_ranges(source, older, commits, paths=None):
 	"""Submodules whose pin any of commits sets, as (pin at older, newest pin).
 
 	The pins the commits set along one submodule must stay on one line of
 	history, which may move back and forth; the newest pin is the one every
-	other pin is an ancestor of.
+	other pin is an ancestor of. With paths, only those submodules count.
 	"""
 	base = tree_gitlinks(source, older)
 	pins = {}
 	for commit in commits:
 		for path, pin in gitlink_changes(source, commit).items():
-			if path in base:
+			if path in base and (paths is None or path in paths):
 				pins.setdefault(path, []).append(pin)
 	ranges = {}
 	for path, values in pins.items():
@@ -2625,32 +2645,45 @@ def fetch_nested_pins(module, revision):
 			fetch_remote(nested, "origin")
 
 
-def recorded_modules(source, task_id):
+def recorded_modules(source, task_id, names=PROJECT_SYNC_REFS):
 	return [
 		source / path for path in tree_gitlinks(source, "HEAD")
 		if (source / path / ".git").exists()
-		and task_ref(source / path, task_id, "shared") is not None
+		and any(task_ref(source / path, task_id, name) for name in names)
+	]
+
+
+def owned_modules(source, paths):
+	"""The paths that are initialized submodules of this checkout's index."""
+	gitlinks = indexed_gitlinks(source)
+	return [
+		path for path in paths
+		if path in gitlinks
+		and (source / path / ".git").exists()
+		and not is_foreign_checkout(source, path)
 	]
 
 
 def recorded_module_tips_moved(source, task_id, project, rewrite_from):
-	modules = set(recorded_modules(source, task_id))
+	modules = set(recorded_modules(source, task_id, ("shared",)))
 	modules.update(
 		source / path for path in changed_gitlinks(source, rewrite_from, "HEAD")
 		if (source / path / ".git").exists()
 	)
 	for module in sorted(modules):
 		fetch_remote(module, "origin")
-		if remote_branch_tip(module, "origin", project) != task_ref(
-			module, task_id, "shared",
-		):
+		recorded = task_ref(module, task_id, "shared") or task_ref(
+			module, task_id, "rewrite-from",
+		)
+		if remote_branch_tip(module, "origin", project) != recorded:
 			return True
 	return False
 
 
-def clear_module_shared_refs(source, task_id):
-	for module in recorded_modules(source, task_id):
-		set_task_ref(module, task_id, "shared", None)
+def clear_module_sync_refs(source, task_id, names=PROJECT_SYNC_REFS):
+	for module in recorded_modules(source, task_id, names):
+		for name in names:
+			set_task_ref(module, task_id, name, None)
 
 
 def command_project_sync(args):
@@ -2659,9 +2692,11 @@ def command_project_sync(args):
 	The shared tips a sync incorporates are recorded as the task's `shared`
 	refs (in tdesktop and in each project submodule), so that a push after a
 	base rebase leases against exactly what was incorporated. A base rebase
-	keeps the pre-rebase tip as `rewrite-from` until it is published; if the
-	shared branch moves first, that unpublished rewrite is discarded and
-	redone on the new history instead of overwriting it.
+	skips the commits the base already has by patch. It keeps the pre-rebase
+	tip as `rewrite-from` until it is published, and the project branch tips
+	of the other submodules whose pins it moves as their `rewrite-from`; if
+	the shared branch or one of those moves first, that unpublished rewrite
+	is discarded and redone on the new history instead of overwriting it.
 	"""
 	config, source, task = project_task_config(args)
 	project = task["project"]
@@ -2678,6 +2713,7 @@ def command_project_sync(args):
 	rewrite_from = task_ref(source, args.task, "rewrite-from")
 	if rewrite_from is not None and remote_tip == head:
 		set_task_ref(source, args.task, "rewrite-from", None)
+		clear_module_sync_refs(source, args.task, ("rewrite-from",))
 	elif rewrite_from is not None and (
 		remote_tip != shared
 		or recorded_module_tips_moved(source, args.task, project, rewrite_from)
@@ -2686,7 +2722,7 @@ def command_project_sync(args):
 		run_git(source, "reset", "--quiet", "--hard", rewrite_from)
 		update_source_submodules(source)
 		set_task_ref(source, args.task, "rewrite-from", None)
-		clear_module_shared_refs(source, args.task)
+		clear_module_sync_refs(source, args.task)
 		reconcile_task_refs(source, args.task, task["carried_from"])
 		discarded = True
 		fix = None
@@ -2701,6 +2737,10 @@ def command_project_sync(args):
 		module = source / path
 		pinned = gitlink_at(source, remote_tip, path) if remote_tip else None
 		tip = tips[path]
+		if absorbed_branch(module, pin, tip):
+			# A leftover whose commits the pin carries is no work to build on;
+			# project-push moves it to the pin.
+			tip = None
 		targets[path] = (
 			tip
 			if tip is not None and (pinned is None or is_ancestor(module, pinned, tip))
@@ -2743,7 +2783,15 @@ def command_project_sync(args):
 		if onto is None:
 			raise WorkspaceError(f"Remote branch does not exist: {args.onto}")
 		fork = run_git(source, "merge-base", onto, head).stdout.strip()
-		commits = linear_commits(source, fork, head)
+		history = linear_commits(source, fork, head)
+		commits = history
+		if fork != onto:
+			carried = {
+				line[2:]
+				for line in run_git(source, "cherry", onto, head).stdout.splitlines()
+				if line.startswith("- ")
+			}
+			commits = [commit for commit in history if commit not in carried]
 		reorder = False
 		if fix is not None:
 			if fix not in commits:
@@ -2759,10 +2807,28 @@ def command_project_sync(args):
 			reorder = commits[0] != fix
 			commits = [fix] + others
 		if fork != onto or reorder:
-			ranges = submodule_ranges(source, fork, commits)
-			module_branch_tips(source, ranges, project, tips)
-			if task_ref(source, args.task, "rewrite-from") is None:
-				set_task_ref(source, args.task, "rewrite-from", head)
+			# A retained commit may move a pin back from one a carried commit set.
+			ranges = submodule_ranges(
+				source,
+				fork,
+				history,
+				set().union(*(gitlink_changes(source, commit) for commit in commits)),
+			)
+			module_branch_tips(
+				source, submodule_ranges(source, fork, commits), project, tips,
+			)
+			rewrite_from = task_ref(source, args.task, "rewrite-from") or head
+			observed = module_branch_tips(
+				source,
+				[
+					path for path in owned_modules(
+						source, changed_gitlinks(source, rewrite_from, onto),
+					)
+					if path not in tips
+				],
+				project,
+				{},
+			)
 			head, mapping = rewrite_project_history(
 				source,
 				commits,
@@ -2770,6 +2836,9 @@ def command_project_sync(args):
 				ranges,
 				{path: gitlink_at(source, onto, path) for path in ranges},
 			)
+			for path in owned_modules(source, observed):
+				set_task_ref(source / path, args.task, "rewrite-from", observed[path])
+			set_task_ref(source, args.task, "rewrite-from", rewrite_from)
 			reconcile_task_refs(source, args.task, task["carried_from"])
 			rebased = True
 			if fix is not None and mapping[fix] != onto:
@@ -2810,6 +2879,19 @@ def push_branch(
 def live_branch_tip(repo, remote, branch):
 	listed = run_git(repo, "ls-remote", remote, f"refs/heads/{branch}").stdout.split()
 	return listed[0] if listed else None
+
+
+def absorbed_branch(repo, pin, tip):
+	"""Whether every commit of a submodule project branch is already in pin.
+
+	A project branch left over from an earlier cycle, whose commits the base
+	took in under new hashes, rebases onto pin as pin itself. A tip that is
+	pin's ancestor is not a leftover; callers handle it first.
+	"""
+	return tip is not None and not is_ancestor(repo, tip, pin) and not any(
+		line.startswith("+")
+		for line in run_git(repo, "cherry", pin, tip).stdout.splitlines()
+	)
 
 
 def module_publications(source, head, project):
@@ -2908,6 +2990,9 @@ def command_project_push(args):
 			or live_branch_tip(source, MIRROR_REMOTE, project) == head
 		):
 			push_branch(module, "origin", pin, project, lease=tip)
+		elif absorbed_branch(module, pin, tip):
+			# Rebasing the leftover onto the pin drops all of its commits.
+			push_branch(module, "origin", pin, project, lease=tip)
 		else:
 			raise WorkspaceError(
 				f"{path} branch {project} moved since project-sync; rerun project-sync"
@@ -2930,7 +3015,7 @@ def command_project_push(args):
 		push_branch(source, MIRROR_REMOTE, head, project)
 	set_task_ref(source, args.task, "shared", None)
 	set_task_ref(source, args.task, "rewrite-from", None)
-	clear_module_shared_refs(source, args.task)
+	clear_module_sync_refs(source, args.task)
 	print(json.dumps({
 		"task": args.task,
 		"branch": project,
@@ -4584,6 +4669,94 @@ def build_root_matches_source(build, source):
 	return False
 
 
+def failed_compile_units(text):
+	lines = text.splitlines()
+	units = []
+	for index, line in enumerate(lines):
+		if not COMPILE_ERROR_MARK_PATTERN.search(line):
+			continue
+		diagnostic = line.strip()
+		match = COMPILE_ERROR_PATTERN.fullmatch(line)
+		if not match or not Path(match["project"]).is_absolute():
+			raise WorkspaceError(f"Unrecognized compile error: {diagnostic}")
+		project = Path(match["project"]).resolve()
+		attribution = (
+			COMPILE_SOURCE_PATTERN.fullmatch(lines[index + 1])
+			if index + 1 < len(lines)
+			else None
+		)
+		# MSBuild prefixes an error line, not its attribution continuation
+		if attribution and attribution["stream"] not in (None, match["stream"]):
+			attribution = None
+		direct = project.parent / match["file"]
+		compiled = direct.suffix.casefold() in COMPILED_SOURCE_SUFFIXES
+		if attribution:
+			source = (project.parent / attribution["source"]).resolve()
+			if compiled and (
+				normalized_path_text(direct) != normalized_path_text(source)
+			):
+				raise WorkspaceError(
+					"Compile error is attributed to another source file: "
+					f"{diagnostic} {lines[index + 1].strip()}"
+				)
+		elif compiled:
+			source = direct.resolve()
+		else:
+			raise WorkspaceError(
+				f"Compile error is not attributed to a source file: {diagnostic}"
+			)
+		unit = (project, source)
+		if unit not in units:
+			units.append(unit)
+	return units
+
+
+def failed_build_objects(build, logs):
+	units = []
+	for value in logs:
+		path = Path(value).expanduser().resolve()
+		if not path.is_file():
+			raise WorkspaceError(f"Failed build log not found: {path}")
+		text = path.read_text(encoding="utf-8", errors="replace")
+		if "\0" in text:
+			raise WorkspaceError(f"Failed build log is not UTF-8 text: {path}")
+		for unit in failed_compile_units(text):
+			if unit not in units:
+				units.append(unit)
+	items = {}
+	objects = []
+	sources = []
+	for project, source in units:
+		if not path_inside(project, build):
+			raise WorkspaceError(
+				f"Failed compile project is outside the build root: {project}"
+			)
+		if project not in items:
+			items[project] = {}
+			pattern = f"{project.stem}.dir/Debug/*.tlog/Cl.items.tlog"
+			for tlog in sorted(project.parent.glob(pattern)):
+				text = tlog.read_text(encoding="utf-8-sig", errors="replace")
+				for line in text.splitlines():
+					item, separator, output = line.partition(";")
+					if separator:
+						items[project].setdefault(
+							normalized_path_text(project.parent / item),
+							[],
+						).append(project.parent / output)
+		mapped = items[project].get(normalized_path_text(source))
+		if not mapped:
+			raise WorkspaceError(
+				f"No Debug compile item of {project} maps failed unit {source}"
+			)
+		for output in mapped:
+			path = output.resolve()
+			if path not in objects:
+				objects.append(path)
+		if str(source) not in sources:
+			sources.append(str(source))
+	return objects, sources
+
+
 def command_build_lock_recover(args):
 	source = source_root(args.source_root)
 	build = Path(args.build_root).expanduser().resolve()
@@ -4599,13 +4772,22 @@ def command_build_lock_recover(args):
 		)
 	if not path_inside(exe, build):
 		raise WorkspaceError(f"Executable is outside the build root: {exe}")
+	failed_logs = [
+		str(Path(value).expanduser().resolve())
+		for value in args.failed_log or []
+	]
+	if not args.artifact and not failed_logs:
+		raise WorkspaceError("Pass at least one --artifact or --failed-log")
+	failed_objects, failed_sources = failed_build_objects(build, failed_logs)
 	artifacts = []
-	for value in args.artifact:
-		path = Path(value).expanduser().resolve()
+	for path in [
+		*(Path(value).expanduser().resolve() for value in args.artifact or []),
+		*failed_objects,
+	]:
 		if not path_inside(path, build):
-			raise WorkspaceError(f"Locked artifact is outside the build root: {path}")
+			raise WorkspaceError(f"Recovery artifact is outside the build root: {path}")
 		if path.is_dir():
-			raise WorkspaceError(f"Locked artifact must be a file: {path}")
+			raise WorkspaceError(f"Recovery artifact must be a file: {path}")
 		if path not in artifacts:
 			artifacts.append(path)
 	if not 0 <= args.wait <= 60:
@@ -4672,6 +4854,8 @@ def command_build_lock_recover(args):
 		"delete_errors": delete_errors,
 		"deleted": deleted,
 		"exact_exe_killed": exact_exe_killed,
+		"failed_logs": failed_logs,
+		"failed_sources": failed_sources,
 		"holder_query_error": holder_query_error,
 		"remaining_holder_query_error": remaining_query_error,
 		"remaining_holders": remaining_holders,
@@ -4682,6 +4866,318 @@ def command_build_lock_recover(args):
 	}, indent=2, sort_keys=True))
 	if not safe_to_retry:
 		sys.exit(2)
+
+
+def build_reservation_checkout():
+	return Path(__file__).resolve().parents[4]
+
+
+def build_reservation_path():
+	main = ai_main_path(build_reservation_checkout())
+	return main / ".local" / BUILD_RESERVATION_FILE
+
+
+def build_reservation_boot_id():
+	if sys.platform == "win32":
+		import winreg
+
+		with winreg.OpenKey(
+			winreg.HKEY_LOCAL_MACHINE,
+			r"SYSTEM\CurrentControlSet\Control\Session Manager"
+			r"\Memory Management\PrefetchParameters",
+			0,
+			winreg.KEY_QUERY_VALUE,
+		) as key:
+			value, kind = winreg.QueryValueEx(key, "BootId")
+		if kind != winreg.REG_DWORD:
+			raise ValueError(f"BootId has registry type {kind}, not REG_DWORD")
+		return f"{sys.platform}:{value}"
+	if sys.platform == "darwin":
+		import ctypes
+
+		library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+		value = ctypes.create_string_buffer(64)
+		size = ctypes.c_size_t(ctypes.sizeof(value))
+		if library.sysctlbyname(
+			b"kern.bootsessionuuid",
+			value,
+			ctypes.byref(size),
+			None,
+			ctypes.c_size_t(0),
+		):
+			error = ctypes.get_errno()
+			raise OSError(error, f"kern.bootsessionuuid: {os.strerror(error)}")
+		text = value.value.decode("ascii")
+	elif sys.platform.startswith("linux"):
+		text = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii")
+	else:
+		raise WorkspaceError(
+			f"No boot identity for build reservations on {sys.platform}"
+		)
+	boot = uuid.UUID(text.strip())
+	if not boot.int:
+		raise ValueError(f"The boot identity {text.strip()!r} is zero")
+	return f"{sys.platform}:{boot}"
+
+
+def build_reservation_elapsed_ns():
+	if sys.platform == "win32":
+		import ctypes
+
+		elapsed = ctypes.c_ulonglong()
+		ctypes.windll.kernel32.QueryInterruptTimePrecise(ctypes.byref(elapsed))
+		return elapsed.value * 100
+	if sys.platform == "darwin":
+		return time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+	if sys.platform.startswith("linux"):
+		return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+	raise WorkspaceError(
+		f"No boot elapsed clock for build reservations on {sys.platform}"
+	)
+
+
+def build_reservation_clock():
+	try:
+		return build_reservation_boot_id(), build_reservation_elapsed_ns()
+	except Exception as error:
+		raise WorkspaceError(
+			"Cannot read this boot's identity and elapsed time for build "
+			f"reservations ({host_load_error(error)})"
+		) from error
+
+
+def build_reservation_report(record):
+	return {key: record[key] for key in ("holder", "seconds", "taken_epoch")}
+
+
+def read_build_reservation(path):
+	try:
+		data = path.read_bytes()
+	except FileNotFoundError:
+		return None, None
+	try:
+		record = json.loads(data.decode("utf-8"))
+	except ValueError:
+		record = None
+	stamped = (
+		isinstance(record, dict)
+		and isinstance(record.get("boot_id"), str)
+		and record["boot_id"]
+		and type(record.get("taken_elapsed_ns")) is int
+	)
+	if not (
+		isinstance(record, dict)
+		and (stamped or not {"boot_id", "taken_elapsed_ns"} & record.keys())
+		and isinstance(record.get("holder"), str)
+		and record["holder"]
+		and type(record.get("seconds")) in (int, float)
+		and 0 < record["seconds"] <= BUILD_RESERVATION_MAX_SECONDS
+		and type(record.get("taken_epoch")) in (int, float)
+		and 0 < record["taken_epoch"] < float("inf")
+	):
+		raise ValueError(f"Malformed build reservation: {path}")
+	if not stamped:
+		return None, None
+	boot, now = build_reservation_clock()
+	elapsed = now - record["taken_elapsed_ns"]
+	granted = int(record["seconds"] * 1e9)
+	if boot != record["boot_id"] or not 0 <= elapsed < granted:
+		return None, None
+	return record, granted - elapsed
+
+
+def build_reservation_snapshot():
+	snapshot = {
+		"error": None,
+		"held": False,
+		"remaining_seconds": None,
+		"reservation": None,
+	}
+	try:
+		record, remaining = read_build_reservation(build_reservation_path())
+	except Exception as error:
+		snapshot["error"] = host_load_error(error)
+		return snapshot
+	if record is not None:
+		snapshot["held"] = True
+		snapshot["remaining_seconds"] = round(remaining / 1e9, 3)
+		snapshot["reservation"] = build_reservation_report(record)
+	return snapshot
+
+
+def retry_shared_file(operation):
+	# a polling reader on Windows briefly denies replacing or deleting the file
+	for attempt in reversed(range(5)):
+		try:
+			return operation()
+		except PermissionError:
+			if not attempt:
+				raise
+			time.sleep(0.2)
+
+
+def command_build_reserve(args):
+	requested = float(args.seconds)
+	if not 0 < requested < float("inf"):
+		raise WorkspaceError("--seconds must be a positive number of seconds")
+	path = build_reservation_path()
+	main = path.parent.parent
+	if not main.is_dir():
+		raise WorkspaceError(f"Missing ai-tdesktop repository: {main}")
+	try:
+		active, remaining = read_build_reservation(path)
+	except ValueError:
+		active = None
+	if active is not None:
+		raise WorkspaceError(
+			f"A build reservation by {active['holder']} is held for "
+			f"{remaining / 1e9:.1f} more seconds: {path}"
+		)
+	boot, elapsed = build_reservation_clock()
+	reservation = {
+		"boot_id": boot,
+		"holder": str(build_reservation_checkout()),
+		"seconds": min(requested, BUILD_RESERVATION_MAX_SECONDS),
+		"taken_elapsed_ns": elapsed,
+		"taken_epoch": time.time(),
+	}
+	path.parent.mkdir(exist_ok=True)
+	handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+	try:
+		with os.fdopen(handle, "w", encoding="utf-8") as stream:
+			json.dump(reservation, stream, indent=2, sort_keys=True)
+		retry_shared_file(lambda: os.replace(temporary, path))
+	except BaseException:
+		with contextlib.suppress(OSError):
+			os.unlink(temporary)
+		raise
+	print(json.dumps({
+		"capped": requested > BUILD_RESERVATION_MAX_SECONDS,
+		"max_seconds": BUILD_RESERVATION_MAX_SECONDS,
+		"path": str(path),
+		"requested_seconds": requested,
+		"reservation": build_reservation_report(reservation),
+	}, indent=2, sort_keys=True))
+
+
+def command_build_release(args):
+	path = build_reservation_path()
+	try:
+		active, _ = read_build_reservation(path)
+	except ValueError:
+		active = None
+	if active is not None:
+		holder = Path(active["holder"])
+		try:
+			owner = holder.is_absolute() and holder.samefile(
+				build_reservation_checkout()
+			)
+		except OSError:
+			owner = False
+		if not owner:
+			raise WorkspaceError(
+				f"The build reservation is held by {active['holder']}, "
+				f"not by this checkout: {path}"
+			)
+		retry_shared_file(lambda: path.unlink(missing_ok=True))
+	print(json.dumps({
+		"path": str(path),
+		"released": active is not None,
+		"reservation": (
+			build_reservation_report(active) if active is not None else None
+		),
+	}, indent=2, sort_keys=True))
+
+
+def wait_for_build_reservation(sleep=time.sleep):
+	try:
+		path = build_reservation_path()
+		active, remaining = read_build_reservation(path)
+	except Exception as error:
+		print(
+			"build-wait: ignoring an unreadable build reservation "
+			f"({host_load_error(error)}); proceeding",
+			file=sys.stderr,
+			flush=True,
+		)
+		return
+	if active is None:
+		return
+	print(
+		f"build-wait: build reservation held by {active['holder']}; "
+		f"waiting up to {remaining / 1e9:.1f} s for its release or expiry",
+		file=sys.stderr,
+		flush=True,
+	)
+	deadline = active["taken_elapsed_ns"] + int(active["seconds"] * 1e9)
+	start = now = deadline - remaining
+	current = active
+	try:
+		while True:
+			now = build_reservation_elapsed_ns()
+			if now >= deadline:
+				ended = "expired"
+				break
+			if current is None:
+				ended = "released"
+				break
+			if current != active:
+				ended = "replaced by another record"
+				break
+			sleep(min(BUILD_RESERVATION_POLL_INTERVAL, (deadline - now) / 1e9))
+			current, _ = read_build_reservation(path)
+	except Exception as error:
+		ended = f"unreadable ({host_load_error(error)})"
+	print(
+		f"build-wait: build reservation {ended} after "
+		f"{(now - start) / 1e9:.1f} s; proceeding",
+		file=sys.stderr,
+		flush=True,
+	)
+
+
+def running_under_wsl():
+	if not sys.platform.startswith("linux"):
+		return False
+	import platform
+
+	return "WSL_INTEROP" in os.environ or "microsoft" in (
+		f"{platform.release()} {platform.version()}".lower()
+	)
+
+
+def wait_for_windows_build_reservation():
+	shim = os.environ.get("TDESKTOP_WINDOWS_BUILD_WAIT", "")
+	try:
+		if not (
+			os.path.isabs(shim)
+			and os.path.isfile(shim)
+			and os.access(shim, os.X_OK)
+		):
+			raise WorkspaceError(
+				"TDESKTOP_WINDOWS_BUILD_WAIT is not an absolute path to an "
+				f"executable file: {shim!r}"
+			)
+		subprocess.run(
+			[shim],
+			stdin=subprocess.DEVNULL,
+			stdout=subprocess.DEVNULL,
+			timeout=BUILD_RESERVATION_MAX_SECONDS,
+			check=True,
+		)
+	except Exception as error:
+		print(
+			"build-wait: skipping the Windows build reservation "
+			f"({host_load_error(error)}); proceeding",
+			file=sys.stderr,
+			flush=True,
+		)
+
+
+def command_build_wait(args):
+	if running_under_wsl():
+		wait_for_windows_build_reservation()
+	wait_for_build_reservation()
 
 
 def screenshot_marker_path(payload, evidence_dir):
@@ -5415,6 +5911,9 @@ def command_test_run(args):
 		else:
 			out = streams.enter_context((run_dir / "launcher_output.txt").open("wb"))
 			err = subprocess.STDOUT
+		build_reservation = (
+			build_reservation_snapshot() if host_load is not None else None
+		)
 		process = subprocess.Popen(
 			launch,
 			stdout=out,
@@ -5561,6 +6060,8 @@ def command_test_run(args):
 		"wait_idle": wait_idle,
 		"workdir": str(workdir) if workdir is not None else None,
 	}
+	if build_reservation is not None:
+		report["build_reservation"] = build_reservation
 	if relaunched is not None:
 		report["relaunched"] = relaunched
 	print(json.dumps(report, indent=2, sort_keys=True))
@@ -6527,8 +7028,11 @@ def command_finish(args):
 			"An approved task must retain work/test.md as adaptive evidence: "
 			f"{result_path.parent / 'test.md'}"
 		)
-	# Supplied inputs stay byte-exact, so a hash quoted there is not ours.
-	ensure_no_persisted_commit_hashes(result_path.parents[1], exempt=("input",))
+	# Supplied inputs stay byte-exact; the ignored .local/ never reaches the commit.
+	ensure_no_persisted_commit_hashes(
+		result_path.parents[1],
+		exempt=("input", ".local"),
+	)
 	source_note = Path(config["source_root"]) / "tasks" / f"{args.task}.md"
 	if source_note.is_file():
 		ensure_no_persisted_commit_hashes(source_note)
@@ -8161,9 +8665,20 @@ def parse_args():
 	build_lock_recover.add_argument("--source-root", required=True)
 	build_lock_recover.add_argument("--build-root", required=True)
 	build_lock_recover.add_argument("--exe", required=True)
-	build_lock_recover.add_argument("--artifact", action="append", required=True)
+	build_lock_recover.add_argument("--artifact", action="append")
+	build_lock_recover.add_argument("--failed-log", action="append")
 	build_lock_recover.add_argument("--wait", type=float, default=10.0)
 	build_lock_recover.set_defaults(handler=command_build_lock_recover)
+
+	build_reserve = subparsers.add_parser("build-reserve")
+	build_reserve.add_argument("--seconds", type=float, required=True)
+	build_reserve.set_defaults(handler=command_build_reserve)
+
+	build_release = subparsers.add_parser("build-release")
+	build_release.set_defaults(handler=command_build_release)
+
+	build_wait = subparsers.add_parser("build-wait")
+	build_wait.set_defaults(handler=command_build_wait)
 
 	overlay_save = subparsers.add_parser("overlay-save")
 	add_common_arguments(overlay_save)

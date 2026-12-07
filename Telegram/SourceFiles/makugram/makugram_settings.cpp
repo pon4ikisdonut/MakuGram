@@ -208,6 +208,8 @@ Settings::Settings() {
 	_hideMessagesFromBlocked = s.value("hideMessagesFromBlocked", false).toBool();
 	_quickBanInRequests = s.value("quickBanInRequests", false).toBool();
 	_massJoinRequests = s.value("massJoinRequests", true).toBool();
+	_massBanSelectedMessages = s.value("massBanSelectedMessages", true).toBool();
+	_autoRefreshChannelSubscribers = s.value("autoRefreshChannelSubscribers", true).toBool();
 	_alwaysZoomMediaToScreen = s.value("alwaysZoomMediaToScreen", true).toBool();
 	_showExactTime = s.value("showExactTime", false).toBool();
 	_spamFilterEnabled = s.value("spamFilterEnabled", false).toBool();
@@ -217,10 +219,10 @@ Settings::Settings() {
 	_newbiePeriodDays = qBound(1, s.value("newbiePeriodDays", 90).toInt(), 36500);
 	_showProfileDetails = s.value("showProfileDetails", true).toBool();
 	_ghostMode = s.value("ghostMode", false).toBool();
-	_ghostHideOnline = s.value("ghostHideOnline", false).toBool();
-	_ghostMarkRead = s.value("ghostMarkRead", false).toBool();
-	_ghostHideStoriesView = s.value("ghostHideStoriesView", false).toBool();
-	_hideTypingStatus = s.value("hideTypingStatus", false).toBool();
+	_ghostHideOnline = s.value("ghostHideOnline", _ghostMode).toBool() || _ghostMode;
+	_ghostMarkRead = s.value("ghostMarkRead", _ghostMode).toBool() || _ghostMode;
+	_ghostHideStoriesView = s.value("ghostHideStoriesView", _ghostMode).toBool() || _ghostMode;
+	_hideTypingStatus = s.value("hideTypingStatus", _ghostMode).toBool() || _ghostMode;
 	_bypassRestrictedContent = s.value("bypassRestrictedContent", false).toBool();
 	_showUnreadFilterButton = s.value("showUnreadFilterButton", true).toBool();
 	_unreadOnlyActive = false;
@@ -253,7 +255,6 @@ Settings::Settings() {
 	parseSpamKeywords();
 	parseHiddenUsers();
 	parseFullHiddenUsers();
-
 	if (_tgWsProxyEnabled) {
 		QTimer::singleShot(0, &TgWsProxy::instance(), [] {
 			TgWsProxy::instance().start();
@@ -368,6 +369,40 @@ void Settings::setMassJoinRequests(bool enabled) {
 
 rpl::producer<bool> Settings::massJoinRequestsChanges() const {
 	return _massJoinRequestsChanges.events();
+}
+
+bool Settings::massBanSelectedMessages() const {
+	return _massBanSelectedMessages;
+}
+
+void Settings::setMassBanSelectedMessages(bool enabled) {
+	if (_massBanSelectedMessages != enabled) {
+		_massBanSelectedMessages = enabled;
+		QSettings s("MakuGram", "MakuGram");
+		s.setValue("massBanSelectedMessages", enabled);
+		_massBanSelectedMessagesChanges.fire_copy(enabled);
+	}
+}
+
+rpl::producer<bool> Settings::massBanSelectedMessagesChanges() const {
+	return _massBanSelectedMessagesChanges.events();
+}
+
+bool Settings::autoRefreshChannelSubscribers() const {
+	return _autoRefreshChannelSubscribers;
+}
+
+void Settings::setAutoRefreshChannelSubscribers(bool enabled) {
+	if (_autoRefreshChannelSubscribers != enabled) {
+		_autoRefreshChannelSubscribers = enabled;
+		QSettings s("MakuGram", "MakuGram");
+		s.setValue("autoRefreshChannelSubscribers", enabled);
+		_autoRefreshChannelSubscribersChanges.fire_copy(enabled);
+	}
+}
+
+rpl::producer<bool> Settings::autoRefreshChannelSubscribersChanges() const {
+	return _autoRefreshChannelSubscribersChanges.events();
 }
 
 bool Settings::alwaysZoomMediaToScreen() const {
@@ -597,7 +632,7 @@ void Settings::setHideTypingStatus(bool enabled) {
 		_hideTypingStatus = enabled;
 		QSettings s("MakuGram", "MakuGram");
 		s.setValue("hideTypingStatus", enabled);
-		_hideTypingStatusChanges.fire_copy(enabled);
+		_hideTypingStatusChanges.fire_copy(hideTypingStatus());
 	}
 }
 
@@ -992,7 +1027,6 @@ void Settings::setTgWsProxyWorker(const QString &worker) {
 rpl::producer<QString> Settings::tgWsProxyWorkerChanges() const {
 	return _tgWsProxyWorkerChanges.events();
 }
-
 void Settings::parseHiddenUsers() {
 	ParseHiddenList(_hiddenUsersRaw, _hiddenUsers);
 }
@@ -1087,11 +1121,19 @@ void Settings::toggleUserHidden(const PeerData *peer) {
 	const auto uname = peer->rawUsername().trimmed().toLower();
 	const auto rawName = peer->rawName().trimmed();
 	if (isUserHidden(peer)) {
-		bool datesChanged = false;
-		datesChanged |= (_hiddenUsersAddedAt.remove(userRawId) > 0);
-		datesChanged |= (_hiddenUsersAddedAt.remove(bareId) > 0);
+		QStringList matchKeys = { userRawId, bareId };
 		if (!uname.isEmpty()) {
-			datesChanged |= (_hiddenUsersAddedAt.remove(uname) > 0);
+			matchKeys.append(uname);
+		}
+		for (const auto &u : peer->usernames()) {
+			const auto cleanU = NormalizeHiddenIdentifierKey(u);
+			if (!cleanU.isEmpty() && !matchKeys.contains(cleanU)) {
+				matchKeys.append(cleanU);
+			}
+		}
+		bool datesChanged = false;
+		for (const auto &k : matchKeys) {
+			datesChanged |= (_hiddenUsersAddedAt.remove(k) > 0);
 		}
 		if (datesChanged) {
 			SaveHiddenDates(u"hiddenUsersDates"_q, _hiddenUsersAddedAt);
@@ -1102,7 +1144,7 @@ void Settings::toggleUserHidden(const PeerData *peer) {
 		QStringList remaining;
 		for (const auto &item : list) {
 			const auto clean = NormalizeHiddenIdentifierKey(item);
-			if (clean == userRawId || clean == bareId || (!uname.isEmpty() && clean == uname)) {
+			if (matchKeys.contains(clean)) {
 				continue;
 			}
 			remaining.append(item.trimmed());
@@ -1294,11 +1336,19 @@ void Settings::toggleUserFullHidden(const PeerData *peer) {
 	const auto userRawId = QString::number(peer->id.value & PeerId::kChatTypeMask);
 	const auto uname = peer->rawUsername().trimmed().toLower();
 	if (isUserFullHidden(peer)) {
-		bool datesChanged = false;
-		datesChanged |= (_fullHiddenUsersAddedAt.remove(userRawId) > 0);
-		datesChanged |= (_fullHiddenUsersAddedAt.remove(bareId) > 0);
+		QStringList matchKeys = { userRawId, bareId };
 		if (!uname.isEmpty()) {
-			datesChanged |= (_fullHiddenUsersAddedAt.remove(uname) > 0);
+			matchKeys.append(uname);
+		}
+		for (const auto &u : peer->usernames()) {
+			const auto cleanU = NormalizeHiddenIdentifierKey(u);
+			if (!cleanU.isEmpty() && !matchKeys.contains(cleanU)) {
+				matchKeys.append(cleanU);
+			}
+		}
+		bool datesChanged = false;
+		for (const auto &k : matchKeys) {
+			datesChanged |= (_fullHiddenUsersAddedAt.remove(k) > 0);
 		}
 		if (datesChanged) {
 			SaveHiddenDates(u"fullHiddenUsersDates"_q, _fullHiddenUsersAddedAt);
@@ -1309,7 +1359,7 @@ void Settings::toggleUserFullHidden(const PeerData *peer) {
 		QStringList remaining;
 		for (const auto &item : list) {
 			const auto clean = NormalizeHiddenIdentifierKey(item);
-			if (clean == userRawId || clean == bareId || (!uname.isEmpty() && clean == uname)) {
+			if (matchKeys.contains(clean)) {
 				continue;
 			}
 			remaining.append(item.trimmed());

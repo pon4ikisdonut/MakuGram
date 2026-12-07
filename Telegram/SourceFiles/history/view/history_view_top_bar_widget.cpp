@@ -63,15 +63,73 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_send_action.h"
 #include "dialogs/dialogs_main_list.h"
 #include "chat_helpers/emoji_interactions.h"
+#include "api/api_chat_participants.h"
+#include "apiwrap.h"
 #include "base/call_delayed.h"
 #include "base/unixtime.h"
+#include "boxes/add_contact_box.h"
+#include "calls/calls_instance.h"
+#include "chat_helpers/emoji_interactions.h"
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "core/shortcuts.h"
+#include "data/stickers/data_custom_emoji.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
+#include "data/data_folder.h"
+#include "data/data_forum.h"
+#include "data/data_forum_topic.h"
+#include "data/data_group_call.h" // GroupCall::input.
+#include "data/data_peer_values.h"
+#include "data/data_saved_messages.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_send_action.h"
+#include "data/data_session.h"
+#include "data/data_stories.h"
+#include "data/data_user.h"
+#include "dialogs/dialogs_main_list.h"
+#include "history/view/history_view_send_action.h"
+#include "history/history.h"
+#include "info/profile/info_profile_values.h"
+#include "info/info_controller.h"
+#include "info/info_memento.h"
+#include "lang/lang_keys.h"
+#include "makugram/makugram_lang.h"
+#include "makugram/makugram_settings.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
+#include "mainwindow.h"
+#include "mtproto/mtproto_config.h"
+#include "storage/storage_media_prepare.h"
+#include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
-#include "apiwrap.h"
-#include "api/api_chat_participants.h"
-#include "styles/style_window.h"
-#include "styles/style_dialogs.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/boxes/report_box_graphics.h" // Ui::ReportReason
+#include "ui/controls/button_context_menu.h"
+#include "ui/controls/userpic_button.h"
+#include "ui/effects/radial_animation.h"
+#include "ui/text/text.h"
+#include "ui/text/text_options.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/widgets/shadow.h"
+#include "ui/wrap/fade_wrap.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "ui/unread_badge.h"
+#include "ui/unread_counter_format.h"
+#include "window/window_adaptive.h"
+#include "window/window_columns.h"
+#include "window/window_peer_menu.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "styles/style_window.h"
 
 #include <QtGui/QWindow>
 
@@ -124,7 +182,7 @@ TopBarWidget::TopBarWidget(
 , _forward(this, tr::lng_selected_forward(), st::defaultActiveButton)
 , _sendNow(this, tr::lng_selected_send_now(), st::defaultActiveButton)
 , _delete(this, tr::lng_selected_delete(), st::defaultActiveButton)
-, _ban(this, rpl::single(MakuGram::Tr::Get(QString::fromUtf8("Забанить"), u"Ban"_q)), st::defaultActiveButton)
+, _ban(this, MakuGram::Tr::Value(QString::fromUtf8("Забанить"), u"Ban"_q), st::defaultActiveButton)
 , _back(this, st::historyTopBarBack)
 , _cancelChoose(this, st::topBarCloseChoose)
 , _call(this, st::topBarCall)
@@ -222,8 +280,12 @@ TopBarWidget::TopBarWidget(
 		| UpdateFlag::EmojiStatus
 		| UpdateFlag::Name
 		| UpdateFlag::BarSettings
+		| UpdateFlag::SpamMark
 	) | rpl::on_next([=](const Data::PeerUpdate &update) {
-		if ((update.flags & (UpdateFlag::Name | UpdateFlag::BarSettings))
+		if ((update.flags
+				& (UpdateFlag::Name
+					| UpdateFlag::BarSettings
+					| UpdateFlag::SpamMark))
 			&& (update.peer == titleNamePeer())) {
 			TopBarWidget::update();
 		}
@@ -690,6 +752,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			nameleft += skip + st::dialogsChatTypeSkip;
 			namewidth -= skip + st::dialogsChatTypeSkip;
 		}
+		const auto history = _activeChat.key.history();
 		const auto badgeWidth = _titleBadge.drawGetWidth(p, {
 			.peer = namePeer,
 			.rectForName = QRect(
@@ -709,6 +772,9 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			.bothVerifyAndStatus = true,
 			.paused = _controller->isGifPausedAtLeastFor(
 				Window::GifPauseReason::Any),
+			.spam = (history
+				&& (history->peer == namePeer)
+				&& namePeer->isSpamMarked()),
 		});
 		namewidth -= badgeWidth;
 
@@ -937,7 +1003,8 @@ void TopBarWidget::setActiveChat(
 			if (const auto channel = peer->asChannel()) {
 				if (channel->isBroadcast()) {
 					const auto timer = _activeChatLifetime.make_state<base::Timer>([=] {
-						if (isVisible()
+						if (MakuGram::Settings::instance().autoRefreshChannelSubscribers()
+							&& isVisible()
 							&& (!channel->lastFullUpdate()
 								|| (crl::now() - channel->lastFullUpdate() >= 900))) {
 							channel->updateFullForced();
@@ -1176,17 +1243,22 @@ void TopBarWidget::updateControlsGeometry() {
 	const auto backButtonTop = selectedButtonsTop + st::topBarHeight;
 	auto buttonsLeft = st::topBarActionSkip
 		+ (_controller->adaptive().isOneColumn() ? 0 : st::lineWidth);
+	const auto visibleCount = (_forward->isHidden() ? 0 : 1)
+		+ (_sendNow->isHidden() ? 0 : 1)
+		+ (_delete->isHidden() ? 0 : 1)
+		+ (_ban->isHidden() ? 0 : 1);
+	const auto countForLayout = std::max(visibleCount, 1);
 	auto buttonsWidth = (_forward->isHidden() ? 0 : _forward->contentWidth())
 		+ (_sendNow->isHidden() ? 0 : _sendNow->contentWidth())
 		+ (_delete->isHidden() ? 0 : _delete->contentWidth())
 		+ (_ban->isHidden() ? 0 : _ban->contentWidth())
 		+ _clear->width();
-	buttonsWidth += buttonsLeft + st::topBarActionSkip * 4;
+	buttonsWidth += buttonsLeft + st::topBarActionSkip * (countForLayout + 1);
 
 	auto widthLeft = std::min(
 		width() - buttonsWidth,
-		-2 * st::defaultActiveButton.width);
-	auto buttonFullWidth = std::min(-(widthLeft / 2), 0);
+		-countForLayout * st::defaultActiveButton.width);
+	auto buttonFullWidth = std::min(-(widthLeft / countForLayout), 0);
 	_forward->setFullWidth(buttonFullWidth);
 	_sendNow->setFullWidth(buttonFullWidth);
 	_delete->setFullWidth(buttonFullWidth);
@@ -1401,7 +1473,7 @@ void TopBarWidget::updateControlsVisibility() {
 		auto empty = true;
 		const auto callback = [&](const Ui::Menu::MenuCallback::Args&) {
 			empty = false;
-			return (QAction*)nullptr;
+			return (Ui::Menu::ItemBase*)nullptr;
 		};
 		Window::FillDialogsEntryMenu(
 			_controller,
@@ -1527,11 +1599,13 @@ void TopBarWidget::showSelected(SelectedState state) {
 	auto canSendNow = (state.count > 0 && state.count == state.canSendNowCount);
 	auto canBan = (state.count > 0 && state.canBanCount > 0);
 	auto count = (!canDelete && !canForward && !canSendNow && !canBan) ? 0 : state.count;
+	const auto canBanCount = canBan ? state.canBanCount : 0;
 	if (_selectedCount == count
 		&& _canDelete == canDelete
 		&& _canForward == canForward
 		&& _canSendNow == canSendNow
-		&& _canBan == canBan) {
+		&& _canBan == canBan
+		&& _canBanCount == canBanCount) {
 		return;
 	}
 	if (count == 0) {
@@ -1552,12 +1626,15 @@ void TopBarWidget::showSelected(SelectedState state) {
 	_canForward = canForward;
 	_canSendNow = canSendNow;
 	_canBan = canBan;
+	if (count > 0) {
+		_canBanCount = canBanCount;
+	}
 	const auto nowSelectedState = showSelectedState();
 	if (nowSelectedState) {
 		_forward->setNumbersText(_selectedCount);
 		_sendNow->setNumbersText(_selectedCount);
 		_delete->setNumbersText(_selectedCount);
-		_ban->setNumbersText(state.canBanCount > 0 ? state.canBanCount : _selectedCount);
+		_ban->setNumbersText(_canBanCount > 0 ? _canBanCount : _selectedCount);
 		if (!wasSelectedState) {
 			_forward->finishNumbersAnimation();
 			_sendNow->finishNumbersAnimation();

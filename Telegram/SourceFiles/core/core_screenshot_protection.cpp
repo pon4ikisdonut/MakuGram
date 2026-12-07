@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/core_screenshot_protection.h"
+#include "makugram/makugram_settings.h"
 
 #include "base/event_filter.h"
 #include "platform/platform_specific.h"
@@ -58,6 +59,9 @@ void ScreenshotProtection::addReason(
 }
 
 bool ScreenshotProtection::activeFor(not_null<QWidget*> window) const {
+	if (MakuGram::Settings::instance().bypassRestrictedContent()) {
+		return false;
+	}
 	for (const auto &[id, reason] : _reasons) {
 		if (reason.active && reason.window == window.get()) {
 			return true;

@@ -9,10 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "makugram/makugram_settings.h"
 #include "makugram/makugram_filter.h"
-
+#include "ui/image/image_prepare.h"
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
-#include "ui/image/image_prepare.h"
 
 #include <cmath>
 

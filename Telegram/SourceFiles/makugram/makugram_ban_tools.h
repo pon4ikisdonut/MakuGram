@@ -29,5 +29,4 @@ void ConfirmBanMessageSenders(
 void ShowBanExceptSelectedBox(
 	not_null<Window::SessionNavigation*> navigation,
 	not_null<ChannelData*> channel);
-
 } // namespace MakuGram
