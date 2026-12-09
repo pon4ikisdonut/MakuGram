@@ -5,6 +5,7 @@ a custom Telegram Desktop client fork.
 #include "makugram/makugram_updater.h"
 #include "makugram/makugram_settings.h"
 #include "makugram/makugram_lang.h"
+#include "base/platform/base_platform_info.h"
 #include "settings.h"
 #include "core/application.h"
 #include "core/launcher.h"
@@ -28,6 +29,7 @@ a custom Telegram Desktop client fork.
 #include <QtCore/QProcess>
 #include <QtCore/QPointer>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QSysInfo>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkRequest>
 #include <QtNetwork/QNetworkReply>
@@ -489,12 +491,12 @@ public:
 				}
 			}
 #elif defined(Q_OS_MAC)
-			// macOS: .zip or .dmg for macos
+			const auto archive = u"MakuGramR-macos-%1.zip"_q.arg(
+				QSysInfo::buildCpuArchitecture());
 			for (const auto &val : assets) {
 				const auto a = val.toObject();
 				const auto aName = a.value(u"name"_q).toString();
-				if ((aName.endsWith(u".zip"_q, Qt::CaseInsensitive) || aName.endsWith(u".dmg"_q, Qt::CaseInsensitive))
-					&& (aName.contains(u"mac"_q, Qt::CaseInsensitive) || aName.contains(u"osx"_q, Qt::CaseInsensitive) || aName.contains(u"darwin"_q, Qt::CaseInsensitive))) {
+				if (aName == archive) {
 					info.asset.name = aName;
 					info.asset.url = a.value(u"browser_download_url"_q).toString();
 					info.asset.size = a.value(u"size"_q).toVariant().toLongLong();
@@ -599,7 +601,9 @@ private:
 			auto weakActionBtn = std::make_shared<QPointer<Ui::RoundButton>>();
 
 			const auto actionBtn = box->addButton(
-				Tr::Value(u"Скачать и обновить"_q, u"Download & Update"_q),
+				Platform::IsMac()
+					? Tr::Value(u"Скачать обновление"_q, u"Download Update"_q)
+					: Tr::Value(u"Скачать и обновить"_q, u"Download & Update"_q),
 				[=]() {
 					const auto btn = weakActionBtn ? weakActionBtn->data() : nullptr;
 					const auto status = weakStatus.data();
@@ -632,6 +636,12 @@ private:
 						UrlClickHandler::Open(release.htmlUrl.isEmpty()
 							? u"https://github.com/%1/releases/latest"_q.arg(kGitHubRepo)
 							: release.htmlUrl);
+						box->closeBox();
+						return;
+					}
+
+					if (Platform::IsMac()) {
+						UrlClickHandler::Open(release.asset.url);
 						box->closeBox();
 						return;
 					}

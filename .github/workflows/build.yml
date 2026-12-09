@@ -402,6 +402,8 @@ jobs:
         include:
           - os: macos-latest
             arch: arm64
+          - os: macos-26-intel
+            arch: x86_64
 
     env:
       GIT: https://github.com
@@ -430,6 +432,7 @@ jobs:
 
       - name: Install Homebrew dependencies
         run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
           libs="ada-url ffmpeg@6 jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
           brew update
           brew install autoconf automake boost cmake libtool ninja pkg-config python $libs
@@ -638,6 +641,7 @@ jobs:
           export CMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH$(find "$LibrariesPath/local" -mindepth 1 -maxdepth 1 -type d -exec printf ':%s' {} +)"
           cmake -Bbuild . \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
             -DTDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID || '611335' }} \
             -DTDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'd524b414d21f4d37f08684c1df41ac9c' }} \
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON \
@@ -645,7 +649,8 @@ jobs:
             -DMAKUGRAM_BUILD_NUMBER=${{ github.run_number }}
           cmake --build build --parallel
           macdeployqt build/Telegram.app
-          codesign --remove-signature build/Telegram.app
+          lipo build/Telegram.app/Contents/MacOS/Telegram -verify_arch "${{ matrix.arch }}"
+          codesign --force --deep --sign - build/Telegram.app
 
       - name: Package artifact
         run: |
