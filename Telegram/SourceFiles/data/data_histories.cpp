@@ -518,12 +518,17 @@ void Histories::dialogEntryApplied(not_null<History*> history) {
 	}
 }
 
+bool Histories::dialogEntryQueued(not_null<History*> history) const {
+	return _dialogRequestsPending.contains(history);
+}
+
 void Histories::applyPeerDialogs(const MTPmessages_PeerDialogs &dialogs) {
 	Expects(dialogs.type() == mtpc_messages_peerDialogs);
 
 	const auto &data = dialogs.c_messages_peerDialogs();
 	_owner->processUsers(data.vusers());
 	_owner->processChats(data.vchats());
+	ApplyResponseTopics(_owner, data.vtopics(), data.vmessages().v);
 	_owner->processMessages(data.vmessages(), NewMessageType::Last);
 	for (const auto &dialog : data.vdialogs().v) {
 		dialog.match([&](const MTPDdialog &data) {
@@ -1030,6 +1035,7 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 			}
 			remove.push_back(item);
 			if (item->isRegular()) {
+				history->rememberDeletedMessage(itemId.msg);
 				idsByPeer[history].push_back(MTP_int(itemId.msg));
 			}
 		}

@@ -155,6 +155,10 @@ public:
 	void setDisableStories(bool enabled);
 	[[nodiscard]] rpl::producer<bool> disableStoriesChanges() const;
 
+	[[nodiscard]] bool disableNewsFeed() const;
+	void setDisableNewsFeed(bool enabled);
+	[[nodiscard]] rpl::producer<bool> disableNewsFeedChanges() const;
+
 	[[nodiscard]] bool hidePhoneNumberInSettings() const;
 	void setHidePhoneNumberInSettings(bool enabled);
 	[[nodiscard]] rpl::producer<bool> hidePhoneNumberInSettingsChanges() const;
@@ -270,6 +274,7 @@ private:
 	bool _compactChatList = false;
 	bool _disableReactionAnimations = false;
 	bool _disableStories = false;
+	bool _disableNewsFeed = false;
 	bool _hidePhoneNumberInSettings = false;
 	bool _forwardWithoutAuthor = true;
 	bool _showMediaResolution = false;
@@ -317,6 +322,7 @@ private:
 	rpl::event_stream<bool> _compactChatListChanges;
 	rpl::event_stream<bool> _disableReactionAnimationsChanges;
 	rpl::event_stream<bool> _disableStoriesChanges;
+	rpl::event_stream<bool> _disableNewsFeedChanges;
 	rpl::event_stream<bool> _hidePhoneNumberInSettingsChanges;
 	rpl::event_stream<bool> _forwardWithoutAuthorChanges;
 	rpl::event_stream<bool> _showMediaResolutionChanges;

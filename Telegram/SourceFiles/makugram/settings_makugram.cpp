@@ -1298,8 +1298,21 @@ void ShowProfileBox(not_null<Window::SessionController*> controller) {
 				MakuGram::Settings::instance().setDisableStories(checked);
 			},
 			Tr::Value(
-				QString::fromUtf8("Полностью скрывает истории пользователей и каналов: ободки на аватарках, верхнюю панель историй, раздел в профиле и в архиве."),
-				u"Completely hides user and channel stories: rings on avatars, top stories bar, profile and archive sections."_q));
+				QString::fromUtf8("Полностью скрывает истории пользователей и каналов: ободки на аватарках, верхнюю панель историй, кнопку создания истории, раздел в профиле и в архиве."),
+				u"Completely hides user and channel stories: rings on avatars, top stories bar, add story button, profile and archive sections."_q));
+
+		AddCheckboxRow(
+			box,
+			Tr::Value(
+				QString::fromUtf8("Отключить новостную ленту"),
+				u"Disable News Feed"_q),
+			MakuGram::Settings::instance().disableNewsFeed(),
+			[=](bool checked) {
+				MakuGram::Settings::instance().setDisableNewsFeed(checked);
+			},
+			Tr::Value(
+				QString::fromUtf8("Убирает раздел \"Новости\" из бокового меню, а также кнопки добавления каналов в новостную ленту."),
+				u"Hides the \"News\" section from the main menu as well as buttons to add channels to the news feed."_q));
 
 		AddCheckboxRow(
 			box,
@@ -1872,7 +1885,7 @@ void BuildMakuGramSection(SectionBuilder &builder) {
 		.title = Tr::Value(QString::fromUtf8("Профиль и информация"), u"Profile & Info"_q),
 		.icon = { &st::menuIconProfile },
 		.onClick = [=] { ShowProfileBox(controller); },
-		.keywords = { u"id"_q, u"profile"_q, u"stories"_q, u"subscribers"_q, u"профиль"_q, u"айди"_q, u"сторис"_q, u"истории"_q, u"подписчики"_q },
+		.keywords = { u"id"_q, u"profile"_q, u"stories"_q, u"news"_q, u"feed"_q, u"subscribers"_q, u"профиль"_q, u"айди"_q, u"сторис"_q, u"истории"_q, u"новости"_q, u"лента"_q, u"подписчики"_q },
 	});
 
 	builder.addButton({

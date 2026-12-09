@@ -229,6 +229,7 @@ Settings::Settings() {
 	_compactChatList = s.value("compactChatList", false).toBool();
 	_disableReactionAnimations = s.value("disableReactionAnimations", false).toBool();
 	_disableStories = s.value("disableStories", false).toBool();
+	_disableNewsFeed = s.value("disableNewsFeed", false).toBool();
 	_hidePhoneNumberInSettings = s.value("hidePhoneNumberInSettings", false).toBool();
 	_forwardWithoutAuthor = s.value("forwardWithoutAuthor", true).toBool();
 	_showMediaResolution = s.value("showMediaResolution", false).toBool();
@@ -756,12 +757,29 @@ void Settings::setDisableStories(bool enabled) {
 		_disableStories = enabled;
 		QSettings s("MakuGram", "MakuGram");
 		s.setValue("disableStories", enabled);
-		_disableStoriesChanges.fire_copy(enabled);
+		_disableStoriesChanges.fire_copy(disableStories());
 	}
 }
 
 rpl::producer<bool> Settings::disableStoriesChanges() const {
 	return _disableStoriesChanges.events();
+}
+
+bool Settings::disableNewsFeed() const {
+	return _disableNewsFeed;
+}
+
+void Settings::setDisableNewsFeed(bool enabled) {
+	if (_disableNewsFeed != enabled) {
+		_disableNewsFeed = enabled;
+		QSettings s("MakuGram", "MakuGram");
+		s.setValue("disableNewsFeed", enabled);
+		_disableNewsFeedChanges.fire_copy(enabled);
+	}
+}
+
+rpl::producer<bool> Settings::disableNewsFeedChanges() const {
+	return _disableNewsFeedChanges.events();
 }
 
 bool Settings::hidePhoneNumberInSettings() const {
