@@ -1,8 +1,32 @@
 # MakuGramR (Refresh)
 
-[![Build MakuGram](https://github.com/pon4ikisdonut/MakuGramR/actions/workflows/build.yml/badge.svg)](https://github.com/pon4ikisdonut/MakuGramR/actions/workflows/build.yml)
-[![GitHub Release](https://img.shields.io/github/v/release/pon4ikisdonut/MakuGramR?include_prereleases&label=release)](https://github.com/pon4ikisdonut/MakuGramR/releases)
+[![Build MakuGram](https://github.com/pon4ikisdonut/MakuGram/actions/workflows/build.yml/badge.svg)](https://github.com/pon4ikisdonut/MakuGram/actions/workflows/build.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/pon4ikisdonut/MakuGram?include_prereleases&label=release)](https://github.com/pon4ikisdonut/MakuGram/releases)
 **MakuGramR (Refresh)** — форк Telegram Desktop и MakuGram с расширенными возможностями модерации, приватности, встроенным WebSocket-прокси (TG WS Proxy) и полноценным режимом невидимки (Ghost Mode).
+
+---
+
+## Быстрая установка
+
+Закройте MakuGramR и выполните команду для своей системы. Для обновления повторите ту же команду. Скрипт выбирает последний стабильный релиз с файлом для вашей платформы и проверяет его SHA-256 по данным GitHub. Если в свежем релизе нужного файла нет, скрипт ищет его в предыдущих.
+
+**Linux x86-64 и macOS (Apple Silicon или Intel)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pon4ikisdonut/MakuGram/makugram/install.sh | sh
+```
+
+На Linux нужны `curl`, Python 3, `tar` с поддержкой xz и `sha256sum`. Запускайте без `sudo`. Клиент появится в меню приложений и в `~/.local/bin/makugram`. На Mac откройте `~/Applications/MakuGramR.app`.
+
+**Windows x64 · PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/pon4ikisdonut/MakuGram/makugram/install.ps1 | iex
+```
+
+Откроется мастер установки. Если нужной сборки ещё нет, скрипт сообщит об этом.
+
+[Посмотреть install.sh](install.sh) · [Посмотреть install.ps1](install.ps1) · [Скачать вручную](https://github.com/pon4ikisdonut/MakuGram/releases)
 
 ---
 
@@ -11,7 +35,7 @@
 * **Автор (Refresh)**: [pon4ikisdonut](https://t.me/pon4ikisdonut)
 * **Автор (Original MakuGram)**: [Mark Adderly](https://github.com/MarkAdderly)
 * **Личка автора**: [t.me/pon4ikisdonut](https://t.me/pon4ikisdonut)
-* **Репозиторий проекта**: [github.com/pon4ikisdonut/MakuGramR](https://github.com/pon4ikisdonut/MakuGramR)
+* **Репозиторий проекта**: [github.com/pon4ikisdonut/MakuGram](https://github.com/pon4ikisdonut/MakuGram)
 * **Оригинальный репозиторий MakuGram**: [github.com/MarkAdderly/MakuGram](https://github.com/MarkAdderly/MakuGram)
 
 ---
