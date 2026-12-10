@@ -258,8 +258,12 @@ def checkCacheKey(stage):
     if not 'key' in stage:
         error('Key not set in stage: ' + stage['name'])
     key = keyPath(stage)
-    if not os.path.exists(os.path.join(stage['directory'], stage['name'])):
+    directory = pathlib.Path(stage['directory']) / stage['name']
+    if not directory.exists():
         return 'NotFound'
+    if stage['name'] in ('tlottie', 'wallet-engine', 'tinyasr', 'tinylid', 'tmath', 'tmarkdown'):
+        if not (directory / 'Cargo.toml').is_file():
+            return 'Stale'
     if not os.path.exists(key):
         return 'Stale'
     with open(key, 'r') as file:
