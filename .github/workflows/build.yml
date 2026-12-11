@@ -233,6 +233,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path "artifact" | Out-Null
           Compress-Archive -Path "$stage\*" -DestinationPath "artifact\MakuGramR-Desktop-win-x64.zip" -Force
 
+          $unpacked = Join-Path $env:RUNNER_TEMP "verify-win-package"
+          Expand-Archive "artifact/MakuGramR-Desktop-win-x64.zip" $unpacked
+          if ((Get-FileHash "$unpacked/Telegram.exe").Hash -ne (Get-FileHash "$out/Telegram.exe").Hash) {
+            throw "The portable ZIP did not round-trip Telegram.exe"
+          }
+
           # Locate or install Inno Setup compiler (ISCC)
           $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue)?.Source
           if (-not $iscc) {
@@ -383,13 +389,19 @@ jobs:
           test -f out/Release/Telegram
           strip -s out/Release/Telegram || true
           mkdir -p artifact
-          tar -cJf artifact/MakuGramR-linux-x64.tar.xz -C out/Release Telegram
+          # Clients through b48 treat .tar.xz assets as raw executables.
+          tar -cJf artifact/MakuGramR-linux-x64.txz -C out/Release Telegram
+          cp /bin/true "$RUNNER_TEMP/old-client"
+          ln -s "$RUNNER_TEMP/old-client" "$RUNNER_TEMP/makugram"
+          sh Telegram/Resources/update/install-linux.sh artifact/MakuGramR-linux-x64.txz "$RUNNER_TEMP/makugram"
+          test -L "$RUNNER_TEMP/makugram" && test -x "$RUNNER_TEMP/makugram"
+          cmp out/Release/Telegram "$RUNNER_TEMP/makugram"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: MakuGramR-linux-x64
-          path: artifact/MakuGramR-linux-x64.tar.xz
+          path: artifact/MakuGramR-linux-x64.txz
           retention-days: 30
 
   macos:
@@ -436,10 +448,14 @@ jobs:
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           sudo xcode-select -s "/Applications/${{ matrix.xcode }}.app/Contents/Developer"
-          libs="ada-url ffmpeg@8 jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
+          ffmpeg_formula=ffmpeg@8
+          if ! brew info "$ffmpeg_formula" >/dev/null 2>&1; then
+            ffmpeg_formula=ffmpeg
+          fi
+          libs="ada-url $ffmpeg_formula jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
           brew install autoconf automake boost cmake libtool ninja pkg-config $libs
           BREW_PREFIX="$(brew --prefix)"
-          echo "CMAKE_PREFIX_PATH=$BREW_PREFIX/opt/ffmpeg@8:$BREW_PREFIX/opt/openal-soft" >> $GITHUB_ENV
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix "$ffmpeg_formula"):$BREW_PREFIX/opt/openal-soft" >> $GITHUB_ENV
           echo "MACOSX_DEPLOYMENT_TARGET=$(grep 'set(QT_SUPPORTED_MIN_MACOS_VERSION' "$BREW_PREFIX/opt/qtbase/lib/cmake/Qt6/Qt6ConfigExtras.cmake" | sed -E 's/^.*"(.*)"\)$/\1/')" >> $GITHUB_ENV
           echo "LibrariesPath=$(pwd)" >> $GITHUB_ENV
           xcodebuild -version > CACHE_KEY.txt
@@ -656,7 +672,13 @@ jobs:
       - name: Package artifact
         run: |
           mkdir -p artifact
-          ditto -c -k --keepParent "$REPO_NAME/build/Telegram.app" "artifact/MakuGramR-macos-${{ matrix.arch }}.zip"
+          archive="artifact/MakuGramR-macos-${{ matrix.arch }}.zip"
+          ditto -c -k --keepParent "$REPO_NAME/build/Telegram.app" "$archive"
+          unpacked="$RUNNER_TEMP/verify-macos-package"
+          ditto -x -k "$archive" "$unpacked"
+          test -x "$unpacked/Telegram.app/Contents/MacOS/Telegram"
+          lipo "$unpacked/Telegram.app/Contents/MacOS/Telegram" -verify_arch "${{ matrix.arch }}"
+          codesign --verify --deep "$unpacked/Telegram.app"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -689,7 +711,7 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p release_dist
-          find release_assets -type f \( -name "*.exe" -o -name "*.zip" -o -name "*.tar.xz" -o -name "*.tar.gz" \) -exec cp {} release_dist/ \;
+          find release_assets -type f \( -name "*.exe" -o -name "*.zip" -o -name "*.txz" -o -name "*.tar.gz" \) -exec cp {} release_dist/ \;
           ls -la release_dist/
           VERSION=$(grep -oP 'kVersion\s*=\s*"\K[^"]+' Telegram/SourceFiles/makugram/makugram_updater.h 2>/dev/null || echo "$APP_VERSION")
           TAG="v${VERSION}-b${{ github.run_number }}"

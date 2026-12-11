@@ -19,16 +19,22 @@ a custom Telegram Desktop client fork.
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 
+#include <crl/crl_async.h>
+#include <crl/crl_on_main.h>
+
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonArray>
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QTemporaryDir>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QtEndian>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
 #include <QtCore/QProcess>
 #include <QtCore/QPointer>
-#include <QtCore/QCoreApplication>
 #include <QtCore/QSysInfo>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkRequest>
@@ -87,6 +93,7 @@ struct ReleaseAsset {
 	QString name;
 	QString url;
 	qint64 size = 0;
+	QByteArray digest;
 };
 
 struct ReleaseInfo {
@@ -97,6 +104,25 @@ struct ReleaseInfo {
 	ReleaseAsset asset;
 };
 
+#ifdef Q_OS_WIN
+bool IsWindowsClient(const QString &path) {
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly) || file.size() < 64) {
+		return false;
+	}
+	const auto header = file.read(64);
+	if (header.size() != 64 || !header.startsWith("MZ")) {
+		return false;
+	}
+	const auto offset = qFromLittleEndian<quint32>(header.constData() + 60);
+	if (!file.seek(offset)) return false;
+	const auto pe = file.read(26);
+	return pe.size() == 26
+		&& pe.startsWith(QByteArray("PE\0\0", 4))
+		&& qFromLittleEndian<quint16>(pe.constData() + 4) == 0x8664 // AMD64
+		&& qFromLittleEndian<quint16>(pe.constData() + 24) == 0x20b; // PE32+
+}
+
 bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullptr) {
 	const auto currentExe = cExeDir() + cExeName();
 	const auto oldExe = currentExe + u".old"_q;
@@ -106,17 +132,11 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 	const auto updateDir = cWorkingDir() + u"tupdates/makugram"_q;
 
 	// 1. Remove previous .old if exists
-#ifdef Q_OS_WIN
 	SetFileAttributesW(reinterpret_cast<const wchar_t*>(currentExe.utf16()), FILE_ATTRIBUTE_NORMAL);
 	if (QFile::exists(oldExe)) {
 		SetFileAttributesW(reinterpret_cast<const wchar_t*>(oldExe.utf16()), FILE_ATTRIBUTE_NORMAL);
 		QFile::remove(oldExe);
 	}
-#else
-	if (QFile::exists(oldExe)) {
-		QFile::remove(oldExe);
-	}
-#endif
 
 	// 2. Try direct rename (succeeds in portable / writable folders)
 	if (QFile::rename(currentExe, oldExe)) {
@@ -142,7 +162,6 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 			}
 			QDir(updateDir).removeRecursively();
 
-#ifdef Q_OS_WIN
 			const auto psEscape = [](QString s) {
 				return s.replace(u"'"_q, u"''"_q);
 			};
@@ -157,7 +176,6 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 					u"-Command"_q,
 					QString("for ($i=0; $i -lt 30; $i++) { Start-Sleep -Seconds 1; if (!(Test-Path -LiteralPath '%1')) { break }; Remove-Item -LiteralPath '%1' -Force -ErrorAction SilentlyContinue; if (!(Test-Path -LiteralPath '%1')) { break } }").arg(nativeOld),
 				});
-#endif
 			cSetRestarting(true);
 			cSetRestartingToSettings(false);
 			Core::Quit();
@@ -167,7 +185,6 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 		}
 	}
 
-#ifdef Q_OS_WIN
 	// 3. Fallback: if running from Program Files without admin rights, elevate via UAC PowerShell.
 	// Relaunch is performed by a detached non-elevated PowerShell watcher started by this
 	// non-elevated process, so the updated MakuGramR.exe never inherits an admin token.
@@ -341,7 +358,6 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 	}
 
 	QFile::remove(flagPath);
-#endif
 
 	if (outError) {
 		*outError = Tr::Get(
@@ -351,9 +367,14 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 	return false;
 }
 
+#endif // Q_OS_WIN
+
 struct DownloadSession {
 	QPointer<QNetworkReply> reply;
+	std::unique_ptr<QTemporaryDir> stage;
 	std::unique_ptr<QFile> file;
+	QCryptographicHash hash{ QCryptographicHash::Sha256 };
+	bool writeFailed = false;
 	QString downloadPath;
 	QString extractedExePath;
 	bool isZip = false;
@@ -434,91 +455,34 @@ public:
 
 			const auto assets = obj.value(u"assets"_q).toArray();
 
-			// Match assets specific to current platform
+			QStringList packages;
 #if defined(Q_OS_WIN)
-			// 1. Prefer Windows portable .zip (e.g. MakuGram-portable.zip or MakuGramR-win-x64.zip)
-			for (const auto &val : assets) {
-				const auto a = val.toObject();
-				const auto aName = a.value(u"name"_q).toString();
-				if (aName.endsWith(u".zip"_q, Qt::CaseInsensitive)
-					&& (aName.contains(u"portable"_q, Qt::CaseInsensitive)
-						|| aName.contains(u"win"_q, Qt::CaseInsensitive)
-						|| aName.contains(u"windows"_q, Qt::CaseInsensitive))
-					&& !aName.contains(u"mac"_q, Qt::CaseInsensitive)
-					&& !aName.contains(u"osx"_q, Qt::CaseInsensitive)
-					&& !aName.contains(u"linux"_q, Qt::CaseInsensitive)
-					&& !aName.contains(u"setup"_q, Qt::CaseInsensitive)
-					&& !aName.contains(u"installer"_q, Qt::CaseInsensitive)) {
-					info.asset.name = aName;
-					info.asset.url = a.value(u"browser_download_url"_q).toString();
-					info.asset.size = a.value(u"size"_q).toVariant().toLongLong();
-					break;
-				}
-			}
-
-			// 2. Fallback: any non-setup, non-other-OS .zip
-			if (info.asset.url.isEmpty()) {
-				for (const auto &val : assets) {
-					const auto a = val.toObject();
-					const auto aName = a.value(u"name"_q).toString();
-					if (aName.endsWith(u".zip"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"mac"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"osx"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"linux"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"setup"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"installer"_q, Qt::CaseInsensitive)) {
-						info.asset.name = aName;
-						info.asset.url = a.value(u"browser_download_url"_q).toString();
-						info.asset.size = a.value(u"size"_q).toVariant().toLongLong();
-						break;
-					}
-				}
-			}
-
-			// 3. Fallback: direct MakuGramR.exe / MakuGram.exe (NEVER setup or installer!)
-			if (info.asset.url.isEmpty()) {
-				for (const auto &val : assets) {
-					const auto a = val.toObject();
-					const auto aName = a.value(u"name"_q).toString();
-					if (aName.endsWith(u".exe"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"setup"_q, Qt::CaseInsensitive)
-						&& !aName.contains(u"installer"_q, Qt::CaseInsensitive)) {
-						info.asset.name = aName;
-						info.asset.url = a.value(u"browser_download_url"_q).toString();
-						info.asset.size = a.value(u"size"_q).toVariant().toLongLong();
-						break;
-					}
-				}
-			}
+			packages = { u"MakuGramR-Desktop-win-x64.zip"_q, u"MakuGramR-win-x64.zip"_q,
+				u"MakuGramR-0-win-x64.zip"_q, u"MakuGramR-portable.zip"_q, u"MakuGram-portable.zip"_q,
+				u"MakuGramR.exe"_q, u"MakuGram.exe"_q, u"Telegram.exe"_q };
 #elif defined(Q_OS_MAC)
-			const auto archive = u"MakuGramR-macos-%1.zip"_q.arg(
-				QSysInfo::buildCpuArchitecture());
-			for (const auto &val : assets) {
-				const auto a = val.toObject();
-				const auto aName = a.value(u"name"_q).toString();
-				if (aName == archive) {
-					info.asset.name = aName;
-					info.asset.url = a.value(u"browser_download_url"_q).toString();
-					info.asset.size = a.value(u"size"_q).toVariant().toLongLong();
-					break;
-				}
-			}
+			packages = { u"MakuGramR-macos-%1.zip"_q.arg(QSysInfo::buildCpuArchitecture()) };
 #elif defined(Q_OS_LINUX)
-			// Linux: .tar.xz, .tar.gz, .AppImage for linux
-			for (const auto &val : assets) {
-				const auto a = val.toObject();
-				const auto aName = a.value(u"name"_q).toString();
-				if (aName.contains(u"linux"_q, Qt::CaseInsensitive)
-					&& (aName.endsWith(u".tar.xz"_q, Qt::CaseInsensitive)
-						|| aName.endsWith(u".tar.gz"_q, Qt::CaseInsensitive)
-						|| aName.endsWith(u".AppImage"_q, Qt::CaseInsensitive))) {
-					info.asset.name = aName;
-					info.asset.url = a.value(u"browser_download_url"_q).toString();
-					info.asset.size = a.value(u"size"_q).toVariant().toLongLong();
-					break;
-				}
+			if (QSysInfo::buildCpuArchitecture() == u"x86_64"_q) {
+				packages = { u"MakuGramR-linux-x64.txz"_q, u"MakuGramR-linux-x64.tar.xz"_q,
+					u"MakuGramR-linux-x64.tar.gz"_q, u"MakuGramR-linux-x64.AppImage"_q };
 			}
 #endif
+			for (const auto &name : packages) {
+				for (const auto &value : assets) {
+					const auto asset = value.toObject();
+					if (asset.value(u"name"_q).toString() == name) {
+						info.asset = {
+							name,
+							asset.value(u"browser_download_url"_q).toString(),
+							asset.value(u"size"_q).toVariant().toLongLong(),
+							asset.value(u"digest"_q).toString().toLatin1(),
+						};
+						break;
+					}
+				}
+				if (!info.asset.url.isEmpty()) break;
+			}
 
 			const auto currentVer = ParseVersion(kVersion);
 			const auto latestVer = ParseVersion(info.tag);
@@ -608,7 +572,7 @@ private:
 					const auto btn = weakActionBtn ? weakActionBtn->data() : nullptr;
 					const auto status = weakStatus.data();
 
-					// If already downloaded and extracted, restart!
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
 					if (session->readyToRestart) {
 						if (btn) btn->setEnabled(false);
 						if (status) {
@@ -617,19 +581,51 @@ private:
 								u"Applying update and restarting..."_q));
 							status->show();
 						}
+						const auto failed = [=](const QString &message) {
+							if (const auto label = weakStatus.data()) {
+								label->setText(message);
+								label->show();
+							}
+							if (const auto button = weakActionBtn->data()) {
+								button->setEnabled(true);
+								button->setText(Tr::Value(u"Попробовать снова"_q, u"Try again"_q));
+							}
+						};
+#ifdef Q_OS_LINUX
+						const auto package = session->downloadPath;
+						const auto target = cExeDir() + cExeName();
+						crl::async([=] {
+							QFile helper(u":/gui/update/install-linux.sh"_q);
+							const auto ok = helper.open(QIODevice::ReadOnly)
+								&& QProcess::execute(u"/bin/sh"_q, {
+									u"-c"_q, QString::fromUtf8(helper.readAll()),
+									u"makugram-update"_q, package, target }) == 0;
+							crl::on_main([=] {
+								// Keep the verified package alive even if its dialog closes.
+								(void)session;
+								if (ok) {
+									cSetRestarting(true);
+									cSetRestartingToSettings(false);
+									Core::Quit();
+								} else {
+									failed(Tr::Get(
+										u"Не удалось распаковать или установить обновление. Проверьте место на диске и права на папку клиента."_q,
+										u"Could not unpack or install the update. Check free space and installation directory permissions."_q));
+								}
+							});
+						});
+#elif defined(Q_OS_WIN)
 						QString errorMsg;
 						if (!ApplyUpdateAndRestart(session->extractedExePath, &errorMsg)) {
-							if (status) {
-								status->setText(errorMsg);
-								status->show();
-							}
-							if (btn) {
-								btn->setEnabled(true);
-								btn->setText(Tr::Value(u"Попробовать снова"_q, u"Try again"_q));
-							}
+							failed(errorMsg);
+						} else {
+							// The elevated installer may still need the staged files after exit.
+							session->stage->setAutoRemove(false);
 						}
+#endif
 						return;
 					}
+#endif
 
 					// Fallback to browser if no direct download asset found
 					if (release.asset.url.isEmpty()) {
@@ -658,15 +654,18 @@ private:
 						status->show();
 					}
 
-					const auto updateDir = cWorkingDir() + u"tupdates/makugram/"_q;
-					QDir().mkpath(updateDir);
+					const auto root = cWorkingDir() + u"tupdates/makugram/"_q;
+					QDir().mkpath(root);
+					session->stage = std::make_unique<QTemporaryDir>(root + u"download-XXXXXX"_q);
+					const auto updateDir = session->stage->path() + u"/"_q;
 
 					session->isZip = release.asset.name.endsWith(u".zip"_q, Qt::CaseInsensitive);
-					session->downloadPath = updateDir + (session->isZip ? u"update.zip"_q : u"MakuGram_new.exe"_q);
+					session->downloadPath = updateDir + release.asset.name;
 
-					QFile::remove(session->downloadPath);
+					session->writeFailed = false;
+					session->hash.reset();
 					session->file = std::make_unique<QFile>(session->downloadPath);
-					if (!session->file->open(QIODevice::WriteOnly)) {
+					if (!session->stage->isValid() || !session->file->open(QIODevice::WriteOnly)) {
 						if (status) {
 							status->setText(Tr::Get(
 								u"Ошибка: не удалось создать временный файл."_q,
@@ -686,11 +685,14 @@ private:
 					const auto reply = _network->get(request);
 					session->reply = reply;
 
-					connect(reply, &QNetworkReply::readyRead, this, [=]() {
-						if (session->file && session->file->isOpen()) {
-							session->file->write(reply->readAll());
+					const auto saveAvailable = [=] {
+						const auto bytes = reply->readAll();
+						if (session->file->write(bytes) != bytes.size()) {
+							session->writeFailed = true;
 						}
-					});
+						session->hash.addData(bytes);
+					};
+					connect(reply, &QNetworkReply::readyRead, this, saveAvailable);
 
 					connect(reply, &QNetworkReply::downloadProgress, this, [=](qint64 received, qint64 total) {
 						if (const auto lbl = weakStatus.data()) {
@@ -719,7 +721,8 @@ private:
 					connect(reply, &QNetworkReply::finished, this, [=]() {
 						reply->deleteLater();
 						if (session->file && session->file->isOpen()) {
-							session->file->flush();
+							if (reply->bytesAvailable()) saveAvailable();
+							if (!session->file->flush()) session->writeFailed = true;
 							session->file->close();
 						}
 
@@ -745,7 +748,8 @@ private:
 						}
 
 						const auto fi = QFileInfo(session->downloadPath);
-						if (!fi.exists() || fi.size() < 10 * 1024 * 1024) {
+						if (session->writeFailed || !fi.exists() || fi.size() != release.asset.size
+							|| fi.size() <= 0 || release.asset.digest != "sha256:" + session->hash.result().toHex()) {
 							QFile::remove(session->downloadPath);
 							if (lbl) {
 								lbl->setText(Tr::Get(
@@ -759,7 +763,7 @@ private:
 							return;
 						}
 
-						// Unpack if zip archive
+#ifdef Q_OS_WIN
 						QString newExePath;
 						if (session->isZip) {
 							if (lbl) {
@@ -767,7 +771,6 @@ private:
 									u"Распаковка обновления..."_q,
 									u"Extracting update..."_q));
 							}
-							QCoreApplication::processEvents();
 
 							const auto extractDir = updateDir + u"extracted/"_q;
 							QDir(extractDir).removeRecursively();
@@ -780,12 +783,8 @@ private:
 							bool extracted = false;
 							{
 								QProcess tar;
-#ifdef Q_OS_WIN
 								const auto sysTar = u"C:/Windows/System32/tar.exe"_q;
 								const auto tarBin = QFile::exists(sysTar) ? sysTar : u"tar"_q;
-#else
-								const auto tarBin = u"tar"_q;
-#endif
 								tar.start(tarBin, { u"-xf"_q, session->downloadPath, u"-C"_q, extractDir });
 								if (tar.waitForFinished(60000)
 									&& tar.exitStatus() == QProcess::NormalExit
@@ -850,43 +849,26 @@ private:
 									|| fn.compare(u"Telegram.exe"_q, Qt::CaseInsensitive) == 0) {
 									newExePath = found;
 									break;
-								} else if (newExePath.isEmpty()) {
-									newExePath = found;
 								}
 							}
 
-							if (newExePath.isEmpty() || QFileInfo(newExePath).size() < 10 * 1024 * 1024) {
-								if (lbl) {
-									lbl->setText(Tr::Get(
-										u"Ошибка: исполняемый файл приложения не найден в распакованном архиве."_q,
-										u"Error: application executable not found in extracted archive."_q));
-								}
-								if (b) {
-									b->setEnabled(true);
-									b->setText(Tr::Value(u"Попробовать снова"_q, u"Try again"_q));
-								}
-								return;
-							}
-
-							const auto modulesSrc = extractDir + u"modules"_q;
-							if (QDir(modulesSrc).exists()) {
-								const auto modulesDst = cExeDir() + u"modules"_q;
-								QDir().mkpath(modulesDst);
-								QDirIterator modIt(modulesSrc, QDir::Files, QDirIterator::Subdirectories);
-								while (modIt.hasNext()) {
-									const auto srcFile = modIt.next();
-									const auto rel = QDir(modulesSrc).relativeFilePath(srcFile);
-									const auto targetPath = modulesDst + u"/"_q + rel;
-									QDir().mkpath(QFileInfo(targetPath).dir().absolutePath());
-									QFile::remove(targetPath);
-									QFile::copy(srcFile, targetPath);
-								}
-							}
 						} else {
 							newExePath = session->downloadPath;
 						}
-
+						if (!IsWindowsClient(newExePath)) {
+							if (lbl) {
+								lbl->setText(Tr::Get(
+									u"В обновлении нет исполняемого файла клиента Windows."_q,
+									u"The update contains no Windows client executable."_q));
+							}
+							if (b) {
+								b->setEnabled(true);
+								b->setText(Tr::Value(u"Попробовать снова"_q, u"Try again"_q));
+							}
+							return;
+						}
 						session->extractedExePath = newExePath;
+#endif
 						session->readyToRestart = true;
 
 						if (lbl) {

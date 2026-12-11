@@ -18,6 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/pon4ikisdonut/MakuGram/makugram/ins
 
 На Linux нужны `curl`, Python 3, `tar` с поддержкой xz и `sha256sum`. Запускайте без `sudo`. Клиент появится в меню приложений и в `~/.local/bin/makugram`. На Mac откройте `~/Applications/MakuGramR.app`.
 
+На Linux со сборкой b48 или старше после выхода исправленной сборки один раз повторите команду установки выше. Дальнейшие обновления можно устанавливать кнопкой перезапуска в клиенте.
+
 **Windows x64 · PowerShell**
 
 ```powershell

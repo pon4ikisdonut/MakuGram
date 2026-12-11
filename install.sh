@@ -16,7 +16,7 @@ function run(args) {
     for (const release of releases) {
         if (release.draft || release.prerelease) continue
         const file = release.assets.find(a => a.name === args[1] && a.state === 'uploaded')
-        if (file) return release.tag_name + ' ' + file.digest
+        if (file) return release.tag_name + ' ' + file.name + ' ' + file.digest
     }
     return ''
 }
@@ -29,8 +29,8 @@ with open(sys.argv[1], encoding='utf-8') as f:
         if release['draft'] or release['prerelease']:
             continue
         for file in release['assets']:
-            if file['name'] == sys.argv[2] and file['state'] == 'uploaded':
-                print(release['tag_name'], file.get('digest'))
+            if file['name'] in (sys.argv[2], 'MakuGramR-linux-x64.tar.xz') and file['state'] == 'uploaded':
+                print(release['tag_name'], file['name'], file.get('digest'))
                 sys.exit(0)
 PY
     fi
@@ -41,9 +41,14 @@ install_client() {
     arch=$(uname -m)
     case "$os/$arch" in
         Linux/x86_64)
-            asset=MakuGramR-linux-x64.tar.xz
+            asset=MakuGramR-linux-x64.txz
             command -v python3 >/dev/null || fail "Установите Python 3."
             dest="$HOME/.local/bin"
+            client="$dest/makugram"
+            legacy="$HOME/.local/share/MakuGramR/Telegram"
+            if [ -L "$dest/makugramr" ] && [ "$(readlink -f "$dest/makugramr")" = "$legacy" ]; then
+                client="$legacy"
+            fi
             ;;
         Darwin/arm64|Darwin/x86_64)
             if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -56,7 +61,9 @@ install_client() {
     esac
 
     mkdir -p "$dest"
-    tmp=$(mktemp -d "$dest/.makugram.XXXXXXXX")
+    stage_parent=$dest
+    if [ "$os" = Linux ]; then stage_parent=${client%/*}; fi
+    tmp=$(mktemp -d "$stage_parent/.makugram.XXXXXXXX")
     cleanup() {
         if [ -d "$tmp/previous.app" ]; then
             if [ ! -e "$app" ]; then
@@ -75,7 +82,9 @@ install_client() {
     info=$(release_info)
     [ -n "$info" ] || fail "Для $os $arch пока нет опубликованной сборки."
     tag=${info%% *}
-    digest=${info#* }
+    filespec=${info#* }
+    asset=${filespec%% *}
+    digest=${filespec#* }
     case "$tag" in ''|*[!a-zA-Z0-9._-]*) fail "Некорректный тег релиза." ;; esac
     printf 'Скачиваю MakuGramR %s (%s %s)…\n' "$tag" "$os" "$arch"
     curl -fL --retry 3 --proto '=https' "https://github.com/$repo/releases/download/$tag/$asset" -o "$tmp/$asset"
@@ -102,20 +111,23 @@ install_client() {
         tar -xJOf "$tmp/$asset" Telegram > "$tmp/makugram"
         [ -s "$tmp/makugram" ] || fail "В архиве нет программы."
         chmod 755 "$tmp/makugram"
-        mv -fT "$tmp/makugram" "$dest/makugram"
+        mv -fT "$tmp/makugram" "$client"
+        if [ "$client" != "$dest/makugram" ] && [ ! -e "$dest/makugram" ]; then
+            ln -sfn "$client" "$dest/makugram"
+        fi
         apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
         mkdir -p "$apps"
         cat > "$tmp/makugram.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=MakuGramR
-Exec="$dest/makugram" %u
+Exec="$client" %u
 Icon=telegram
 Categories=Network;InstantMessaging;
 Terminal=false
 DESKTOP
         install -m 644 "$tmp/makugram.desktop" "$apps/makugram.desktop"
-        printf 'Установлено. Запуск из меню приложений или командой "%s/makugram"\n' "$dest"
+        printf 'Установлено. Запуск из меню приложений или командой "%s"\n' "$client"
     fi
 }
 
