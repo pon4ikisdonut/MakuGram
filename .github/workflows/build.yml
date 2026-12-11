@@ -3,12 +3,17 @@ name: Build MakuGram
 on:
   push:
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: Include macOS builds for Apple Silicon and Intel
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: makugram-build-${{ github.ref }}
+  group: makugram-build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -405,7 +410,7 @@ jobs:
           retention-days: 30
 
   macos:
-    if: github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram'
+    if: github.event_name == 'workflow_dispatch' && inputs.build_macos && (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram')
     name: macOS (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -688,9 +693,9 @@ jobs:
           retention-days: 30
 
   release:
-    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && github.event_name == 'push' && github.ref == 'refs/heads/makugram' && !cancelled() && !contains(needs.*.result, 'cancelled') && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success')
+    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && github.event_name == 'push' && github.ref == 'refs/heads/makugram' && !cancelled() && !contains(needs.*.result, 'cancelled') && (needs.windows.result == 'success' || needs.linux.result == 'success')
     name: Publish GitHub Release
-    needs: [windows, linux, macos]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
