@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_news_list.h"
+#include "makugram/makugram_settings.h"
 
 #include "api/api_feed_events.h"
 #include "api/api_news_feed.h"
@@ -189,6 +190,9 @@ NewsList::NewsList(
 , _type(type)
 , _topSkip(topSkip)
 , _timeTimer([=] { update(); }) {
+	MakuGram::Settings::instance().streamerModeChanges() | rpl::on_next([=] {
+		update();
+	}, lifetime());
 	setMouseTracking(true);
 
 	Lang::Updated(

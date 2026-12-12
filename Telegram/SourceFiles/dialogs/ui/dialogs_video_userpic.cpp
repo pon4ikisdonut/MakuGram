@@ -143,9 +143,9 @@ void PaintUserpic(
 		PeerUserpicView &view,
 		const Ui::PaintContext &context) {
 	const auto compact = !context.search && MakuGram::Settings::instance().compactChatList();
-	const auto x = compact ? 13 : context.st->padding.left();
-	const auto y = compact ? 5 : context.st->padding.top();
-	const auto size = compact ? 32 : context.st->photoSize;
+	const auto x = compact ? st::dialogsCompactPhotoLeft : context.st->padding.left();
+	const auto y = compact ? st::dialogsCompactPhotoTop : context.st->padding.top();
+	const auto size = compact ? st::dialogsCompactPhotoSize : context.st->photoSize;
 	if (peer) {
 		PaintUserpic(
 			p,

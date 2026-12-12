@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "media/player/media_player_float.h"
+#include "makugram/streamer_mode.h"
+#include "makugram/makugram_settings.h"
 
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -41,7 +43,10 @@ RoundPainter::RoundPainter(not_null<HistoryItem*> item)
 }
 
 bool RoundPainter::fillFrame(const QSize &size) {
-	auto creating = _frame.isNull();
+	const auto privateFrame = MakuGram::Settings::instance().streamerMode();
+	const auto creating = _frame.isNull() || _privateFrame != privateFrame
+		|| _frame.size() != size * style::DevicePixelRatio();
+	_privateFrame = privateFrame;
 	const auto ratio = style::DevicePixelRatio();
 	if (creating) {
 		_frame = QImage(
@@ -65,7 +70,11 @@ bool RoundPainter::fillFrame(const QSize &size) {
 
 			auto p = QPainter(&_frame);
 			auto hq = PainterHighQualityEnabler(p);
-			p.drawImage(frameInner(), frame);
+			if (privateFrame) {
+				MakuGram::DrawBlurredRound(p, frameInner(), frame);
+			} else {
+				p.drawImage(frameInner(), frame);
+			}
 			return true;
 		}
 	}
@@ -108,6 +117,9 @@ Float::Float(
 	resize(size, size);
 
 	_roundPainter = std::make_unique<RoundPainter>(item);
+	MakuGram::Settings::instance().streamerModeChanges() | rpl::on_next([=] {
+		update();
+	}, lifetime());
 	prepareShadow();
 
 	document->session().data().itemRepaintRequest(

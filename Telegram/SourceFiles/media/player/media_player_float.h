@@ -42,6 +42,7 @@ public:
 private:
 	const not_null<HistoryItem*> _item;
 
+	bool _privateFrame = false;
 	QImage _roundingMask;
 	QImage _frame;
 

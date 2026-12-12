@@ -403,7 +403,7 @@ Row::Row(Key key, int index, int top) : _id(key), _top(top), _index(index) {
 	if (isFullHidden()) {
 		_height = 0;
 	} else if (MakuGram::Settings::instance().compactChatList()) {
-		_height = 42;
+		_height = st::dialogsCompactHeight;
 	}
 	if (const auto history = key.history()) {
 		updateCornerBadgeShown(history->peer);
@@ -438,7 +438,7 @@ void Row::recountHeight(float64 narrowRatio, FilterId filterId) {
 		return;
 	}
 	if (MakuGram::Settings::instance().compactChatList()) {
-		_height = 42;
+		_height = st::dialogsCompactHeight;
 		return;
 	}
 	const auto &st = ComputeSt(_id.entry(), filterId);
@@ -536,9 +536,9 @@ void Row::PaintCornerBadgeFrame(
 	q.translate(framePadding, framePadding);
 	auto hq = std::optional<PainterHighQualityEnabler>();
 	const auto compact = !context.search && MakuGram::Settings::instance().compactChatList();
-	const auto photoSize = compact ? 32 : context.st->photoSize;
-	const auto userpicLeft = compact ? 13 : context.st->padding.left();
-	const auto userpicTop = compact ? 5 : context.st->padding.top();
+	const auto photoSize = compact ? st::dialogsCompactPhotoSize : context.st->photoSize;
+	const auto userpicLeft = compact ? st::dialogsCompactPhotoLeft : context.st->padding.left();
+	const auto userpicTop = compact ? st::dialogsCompactPhotoTop : context.st->padding.top();
 	const auto storiesCount = data->storiesCount;
 	if (storiesCount) {
 		hq.emplace(q);
@@ -726,9 +726,9 @@ void Row::paintUserpic(
 		const Ui::PaintContext &context,
 		bool hasUnreadBadgesAbove) const {
 	const auto compact = !context.search && MakuGram::Settings::instance().compactChatList();
-	const auto userpicLeft = compact ? 13 : context.st->padding.left();
-	const auto userpicTop = compact ? 5 : context.st->padding.top();
-	const auto userpicSize = compact ? 32 : context.st->photoSize;
+	const auto userpicLeft = compact ? st::dialogsCompactPhotoLeft : context.st->padding.left();
+	const auto userpicTop = compact ? st::dialogsCompactPhotoTop : context.st->padding.top();
+	const auto userpicSize = compact ? st::dialogsCompactPhotoSize : context.st->photoSize;
 	const auto communityChannel = peer ? peer->asChannel() : nullptr;
 	if (communityChannel && communityChannel->isCommunity()) {
 		if (!_communityUserpicEffect) {
@@ -828,7 +828,9 @@ void Row::paintUserpic(
 	const auto paletteVersionReal = style::PaletteVersion();
 	const auto paletteVersion = (paletteVersionReal & ((1 << 17) - 1));
 	const auto active = context.active ? 1 : 0;
+	const auto streamerMode = MakuGram::Settings::instance().streamerMode();
 	const auto keyChanged = (_cornerBadgeUserpic->key != key)
+		|| (_cornerBadgeUserpic->streamerMode != streamerMode)
 		|| (_cornerBadgeUserpic->paletteVersion != paletteVersion);
 	if (keyChanged || frameReallocated) {
 		_cornerBadgeUserpic->cacheTTL = QImage();
@@ -858,6 +860,7 @@ void Row::paintUserpic(
 		|| _cornerBadgeUserpic->storiesUnreadCount != storiesUnreadCount
 		|| _cornerBadgeUserpic->storiesHasVideoStream != storiesHasVideoStream
 		|| videoUserpic) {
+		_cornerBadgeUserpic->streamerMode = streamerMode;
 		_cornerBadgeUserpic->key = key;
 		_cornerBadgeUserpic->paletteVersion = paletteVersion;
 		_cornerBadgeUserpic->active = active;

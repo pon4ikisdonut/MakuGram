@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_message.h"
 #include "makugram/makugram_settings.h"
+#include "makugram/streamer_mode.h"
 #include "makugram/makugram_details.h"
 #include "makugram/makugram_lang.h"
 
@@ -2576,13 +2577,16 @@ void Message::paintFromNameVerification(
 }
 
 void Message::paintFromName(
-		QPainter &p,
+		QPainter &target,
 		QRect &trect,
 		const PaintContext &context) const {
 	const auto item = data();
 	if (!displayFromName()) {
 		return;
 	}
+	MakuGram::StreamerTextLayer sender(target, QRect(
+		trect.topLeft(), QSize(trect.width(), st::msgNameFont->height)));
+	auto &p = sender.painter();
 	const auto badgeWidth = rightBadgeWidth();
 	auto availableLeft = trect.left();
 	auto availableWidth = trect.width();

@@ -2226,6 +2226,8 @@ PRIVATE
     makugram/makugram_details.h
     makugram/makugram_settings.cpp
     makugram/makugram_settings.h
+    makugram/streamer_mode.cpp
+    makugram/streamer_mode.h
     makugram/currency_converter.cpp
     makugram/currency_converter.h
     makugram/makugram_updater.cpp

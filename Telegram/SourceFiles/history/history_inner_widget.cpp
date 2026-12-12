@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_inner_widget.h"
+#include "makugram/makugram_settings.h"
 
 #include "api/api_attached_stickers.h"
 #include "api/api_polls.h"
@@ -419,6 +420,9 @@ HistoryInner::HistoryInner(
 	[=] { return window()->isActiveWindow(); })
 , _scrollDateCheck([this] { scrollDateCheck(); })
 , _scrollDateHideTimer([this] { scrollDateHideByTimer(); }) {
+	MakuGram::Settings::instance().streamerModeChanges() | rpl::on_next([=] {
+		update();
+	}, lifetime());
 	hide();
 	_history->delegateMixin()->setCurrent(this);
 	if (_migrated) {

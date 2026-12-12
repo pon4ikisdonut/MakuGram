@@ -619,7 +619,8 @@ private:
 		QPoint localPosition);
 	[[nodiscard]] bool lookupIsInRightButton(
 		const RightButton &button,
-		QPoint localPosition);
+		QPoint localPosition,
+		bool compact = false);
 	[[nodiscard]] RightButton *maybeCacheRightButton(Row *row);
 	void fillRightButton(
 		RightButton &button,

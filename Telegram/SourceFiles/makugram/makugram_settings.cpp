@@ -3,6 +3,7 @@ This file is part of MakuGram,
 a custom Telegram Desktop client fork.
 */
 #include "makugram/makugram_settings.h"
+#include "makugram/streamer_mode.h"
 #include "makugram/makugram_updater.h"
 #include "data/data_peer.h"
 #include "data/data_user.h"
@@ -239,6 +240,7 @@ Settings::Settings() {
 	_videoVolumeWheel = s.value("videoVolumeWheel", false).toBool();
 	_sendMediaHighQuality = s.value("sendMediaHighQuality", false).toBool();
 	_streamerMode = s.value("streamerMode", false).toBool();
+	_streamerModeWithObs = s.value("streamerModeWithObs", true).toBool();
 	_currencyConverter = s.value("currencyConverter", false).toBool();
 	_currencyConverterTargets = s.value("currencyConverterTargets", QString("USD,RUB,KZT")).toString();
 	_hiddenUsersEnabled = s.value("hiddenUsersEnabled", true).toBool();
@@ -749,7 +751,7 @@ rpl::producer<bool> Settings::disableReactionAnimationsChanges() const {
 }
 
 bool Settings::disableStories() const {
-	return _disableStories || _streamerMode;
+	return _disableStories || streamerMode();
 }
 
 void Settings::setDisableStories(bool enabled) {
@@ -783,7 +785,7 @@ rpl::producer<bool> Settings::disableNewsFeedChanges() const {
 }
 
 bool Settings::hidePhoneNumberInSettings() const {
-	return _hidePhoneNumberInSettings || _streamerMode;
+	return _hidePhoneNumberInSettings || streamerMode();
 }
 
 void Settings::setHidePhoneNumberInSettings(bool enabled) {
@@ -928,19 +930,51 @@ rpl::producer<bool> Settings::sendMediaHighQualityChanges() const {
 }
 
 bool Settings::streamerMode() const {
-	return _streamerMode;
+	return _streamerMode || (_streamerModeWithObs && _obsRunning);
+}
+
+void Settings::notifyStreamerMode(bool previous) {
+	if (previous == streamerMode()) return;
+	_streamerModeChanges.fire_copy(streamerMode());
+	_hidePhoneNumberInSettingsChanges.fire_copy(hidePhoneNumberInSettings());
+	_showProfileDetailsChanges.fire_copy(showProfileDetails());
+	_disableStoriesChanges.fire_copy(disableStories());
 }
 
 void Settings::setStreamerMode(bool enabled) {
-	if (_streamerMode != enabled) {
-		_streamerMode = enabled;
-		QSettings s("MakuGram", "MakuGram");
-		s.setValue("streamerMode", enabled);
-		_streamerModeChanges.fire_copy(enabled);
-		_hidePhoneNumberInSettingsChanges.fire_copy(hidePhoneNumberInSettings());
-		_showProfileDetailsChanges.fire_copy(showProfileDetails());
-		_disableStoriesChanges.fire_copy(disableStories());
+	const auto previous = streamerMode();
+	_streamerMode = enabled;
+	QSettings("MakuGram", "MakuGram").setValue("streamerMode", enabled);
+	notifyStreamerMode(previous);
+}
+
+void Settings::startObsMonitor() {
+	_obsTimer.setInterval(3000);
+	QObject::connect(&_obsTimer, &QTimer::timeout, &_obsTimer, [this] {
+		const auto previous = streamerMode();
+		_obsRunning = ObsRunning();
+		notifyStreamerMode(previous);
+	});
+	if (_streamerModeWithObs) {
+		const auto previous = streamerMode();
+		_obsRunning = ObsRunning();
+		_obsTimer.start();
+		notifyStreamerMode(previous);
 	}
+}
+
+void Settings::setStreamerModeWithObs(bool enabled) {
+	if (_streamerModeWithObs == enabled) return;
+	const auto previous = streamerMode();
+	_streamerModeWithObs = enabled;
+	QSettings("MakuGram", "MakuGram").setValue("streamerModeWithObs", enabled);
+	_obsRunning = enabled && ObsRunning();
+	if (enabled) {
+		_obsTimer.start();
+	} else {
+		_obsTimer.stop();
+	}
+	notifyStreamerMode(previous);
 }
 
 rpl::producer<bool> Settings::streamerModeChanges() const {
@@ -948,7 +982,7 @@ rpl::producer<bool> Settings::streamerModeChanges() const {
 }
 
 rpl::producer<bool> Settings::streamerModeValue() const {
-	return rpl::single(_streamerMode) | rpl::then(_streamerModeChanges.events());
+	return rpl::single(streamerMode()) | rpl::then(_streamerModeChanges.events());
 }
 
 bool Settings::currencyConverter() const {
@@ -1370,10 +1404,18 @@ void BlurImageStrong(QImage &image) {
 	const auto origSize = image.size();
 	const auto minDim = std::min(origSize.width(), origSize.height());
 	const auto smallDim = std::clamp(minDim / 16, 2, 6);
-	const auto midDim = std::clamp(minDim / 4, 8, 20);
-	image = image.scaled(smallDim, smallDim, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-		.scaled(midDim, midDim, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-		.scaled(origSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+	const auto source = image;
+	const auto small = source.scaled(smallDim, smallDim, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+	image = small.convertToFormat(QImage::Format_RGB32)
+		.scaled(origSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+		.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	if (source.hasAlphaChannel()) {
+		image.setDevicePixelRatio(1.);
+		QPainter mask(&image);
+		mask.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+		mask.drawImage(image.rect(), source, source.rect());
+	}
+	image.setDevicePixelRatio(source.devicePixelRatio());
 }
 
 } // namespace MakuGram

@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
+#include "makugram/streamer_mode.h"
 
 #include "history/history.h"
 #include "history/view/history_view_send_action.h"
@@ -192,6 +193,9 @@ TopBarWidget::TopBarWidget(
 , _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
+	MakuGram::Settings::instance().streamerModeChanges() | rpl::on_next([=] {
+		update();
+	}, lifetime());
 	setAttribute(Qt::WA_OpaquePaintEvent);
 
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -607,7 +611,8 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
 	if (slidingTop < 0) {
 		p.translate(0, slidingTop + st::topBarHeight);
-		paintTopBar(p);
+		MakuGram::StreamerTextLayer title(p, QSize(width(), st::topBarHeight));
+		paintTopBar(title.painter());
 	}
 }
 

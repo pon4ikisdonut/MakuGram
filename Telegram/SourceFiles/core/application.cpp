@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/application.h"
+#include "makugram/makugram_settings.h"
 
 #include "data/data_abstract_structure.h"
 #include "data/data_channel.h"
@@ -320,6 +321,7 @@ void Application::run() {
 	_notifications = std::make_unique<Window::Notifications::System>();
 
 	startLocalStorage();
+	MakuGram::Settings::instance().startObsMonitor();
 
 	style::SetCustomFont(settings().customFontFamily());
 	style::internal::StartFonts();

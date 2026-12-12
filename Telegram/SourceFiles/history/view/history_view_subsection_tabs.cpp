@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_subsection_tabs.h"
+#include "makugram/makugram_settings.h"
+#include "makugram/streamer_mode.h"
 
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -291,6 +293,10 @@ void SubsectionTabs::setupSlider(
 		not_null<Ui::ScrollArea*> scroll,
 		not_null<Ui::SubsectionSlider*> slider,
 		bool vertical) {
+	MakuGram::Settings::instance().streamerModeValue() | rpl::on_next([=](bool enabled) {
+		MakuGram::SetStreamerBlur(slider, enabled);
+	}, slider->lifetime());
+
 	slider->sectionActivated() | rpl::on_next([=](int active) {
 		if (_reordering) {
 			return;

@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_community_chats_list.h"
+#include "makugram/makugram_settings.h"
 
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -50,6 +51,9 @@ CommunityChatsList::CommunityChatsList(
 , _community(community)
 , _kind(kind)
 , _st(&st::communityInfoDialogRow) {
+	MakuGram::Settings::instance().streamerModeChanges() | rpl::on_next([=] {
+		update();
+	}, lifetime());
 	setMouseTracking(true);
 	_view.setRepaint([=] { update(); });
 

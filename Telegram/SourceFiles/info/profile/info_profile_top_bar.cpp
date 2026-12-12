@@ -1,4 +1,5 @@
 #include "makugram/makugram_settings.h"
+#include "makugram/streamer_mode.h"
 /*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
@@ -487,8 +488,12 @@ TopBar::TopBar(
 }())
 , _backToggles(std::move(descriptor.backToggles)) {
 	setObjectName(u"profileTopBar"_q);
-	MakuGram::Settings::instance().streamerModeChanges(
-	) | rpl::on_next([=] {
+	MakuGram::Settings::instance().streamerModeValue(
+	) | rpl::on_next([=](bool enabled) {
+		MakuGram::SetStreamerBlur(_title.data(), enabled);
+		if (_forumButton) {
+			MakuGram::SetStreamerBlur(_forumButton.data(), enabled);
+		}
 		_userpicUniqueKey = InMemoryKey();
 		update();
 	}, lifetime());

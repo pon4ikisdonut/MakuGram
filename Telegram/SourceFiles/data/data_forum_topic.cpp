@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_forum_topic.h"
+#include "makugram/streamer_mode.h"
 
 #include "api/api_unread_things.h"
 #include "apiwrap.h"
@@ -632,10 +633,12 @@ void ForumTopic::chatListPreloadData() {
 }
 
 void ForumTopic::paintUserpic(
-		QPainter &p,
+		QPainter &target,
 		Ui::PeerUserpicView &view,
 		const Dialogs::Ui::PaintContext &context) const {
 	const auto &st = context.st;
+	MakuGram::StreamerTextLayer icon(target, QSize(context.width, st->height));
+	auto &p = icon.painter();
 	auto position = QPoint(st->padding.left(), st->padding.top());
 	if (_icon) {
 		if (context.narrow) {

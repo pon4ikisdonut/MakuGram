@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_gif.h"
+#include "makugram/streamer_mode.h"
+#include "makugram/makugram_settings.h"
 
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
@@ -717,6 +719,13 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 	const auto drawStreamed = streamed
 		&& (shouldBePlaying || !_videoCover)
 		&& (activeRoundPlaying || !_seeking);
+	const auto drawFrame = [&](const QImage &frame) {
+		if (isRound && MakuGram::Settings::instance().streamerMode()) {
+			MakuGram::DrawBlurredRound(p, rthumb, frame);
+		} else {
+			p.drawImage(rthumb, frame);
+		}
+	};
 	if (drawStreamed && !skipDrawingContent && !fullHiddenBySpoiler) {
 		if (!_seekLastFrame.isNull()) {
 			_seekLastFrame = QImage();
@@ -749,7 +758,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 				activeOwnPlaying->frozenRequest = request;
 				activeOwnPlaying->frozenFrame = streamed->frame(request);
 			}
-			p.drawImage(rthumb, activeOwnPlaying->frozenFrame);
+			drawFrame(activeOwnPlaying->frozenFrame);
 		} else {
 			if (activeOwnPlaying
 				&& !activeOwnPlaying->frozenFrame.isNull()) {
@@ -758,7 +767,7 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 			}
 
 			const auto frame = streamed->frameWithInfo(request);
-			p.drawImage(rthumb, frame.image);
+			drawFrame(frame.image);
 			if (_seeking) {
 				_seekLastFrame = frame.image;
 			}
@@ -769,11 +778,11 @@ void Gif::draw(QPainter &p, const PaintContext &context) const {
 	} else if (!_seekLastFrame.isNull()
 			&& !skipDrawingContent
 			&& !fullHiddenBySpoiler) {
-		p.drawImage(rthumb, _seekLastFrame);
+		drawFrame(_seekLastFrame);
 	} else if (!skipDrawingContent && !fullHiddenBySpoiler) {
 		ensureDataMediaCreated();
 		validateThumbCache({ usew, painth }, isRound, rounding);
-		p.drawImage(rthumb, _thumbCache);
+		drawFrame(_thumbCache);
 	}
 	if (isRound && !mediaEditor) {
 		paintRoundPlaybackProgress(p, context, rthumb, inTTLViewer);

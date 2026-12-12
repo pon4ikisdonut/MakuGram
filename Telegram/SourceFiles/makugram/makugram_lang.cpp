@@ -11,7 +11,6 @@ namespace MakuGram::Tr {
 bool IsRussian() {
 	const auto id = ::Lang::Id();
 	return id.startsWith(u"ru"_q, Qt::CaseInsensitive)
-		|| id.isEmpty()
 		|| id.startsWith(u"be"_q, Qt::CaseInsensitive)
 		|| id.startsWith(u"uk"_q, Qt::CaseInsensitive);
 }

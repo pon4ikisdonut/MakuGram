@@ -6,6 +6,7 @@ a custom Telegram Desktop client fork.
 
 #include "rpl/event_stream.h"
 #include "rpl/producer.h"
+#include <QtCore/QTimer>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtCore/QMap>
@@ -194,6 +195,10 @@ public:
 
 	[[nodiscard]] bool streamerMode() const;
 	void setStreamerMode(bool enabled);
+	[[nodiscard]] bool manualStreamerMode() const { return _streamerMode; }
+	[[nodiscard]] bool streamerModeWithObs() const { return _streamerModeWithObs; }
+	void setStreamerModeWithObs(bool enabled);
+	void startObsMonitor();
 	[[nodiscard]] rpl::producer<bool> streamerModeChanges() const;
 	[[nodiscard]] rpl::producer<bool> streamerModeValue() const;
 
@@ -283,6 +288,10 @@ private:
 	bool _increaseMessageSelectLimit = true;
 	bool _videoVolumeWheel = false;
 	bool _sendMediaHighQuality = false;
+	void notifyStreamerMode(bool previous);
+	QTimer _obsTimer;
+	bool _obsRunning = false;
+	bool _streamerModeWithObs = true;
 	bool _streamerMode = false;
 	bool _currencyConverter = false;
 	QString _currencyConverterTargets = "USD,RUB,KZT";

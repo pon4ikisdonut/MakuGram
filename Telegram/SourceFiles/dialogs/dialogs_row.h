@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "dialogs/ui/dialogs_message_view.h"
 #include "dialogs/dialogs_entry.h"
+#include "styles/style_dialogs.h"
 #include "dialogs/dialogs_key.h"
 #include "ui/effects/animations.h"
 #include "ui/text/text.h"
@@ -103,7 +104,7 @@ public:
 			return 0;
 		}
 		if (MakuGram::Settings::instance().compactChatList()) {
-			return 42;
+			return st::dialogsCompactHeight;
 		}
 		Expects(_height != 0);
 
@@ -200,6 +201,7 @@ private:
 		QImage cacheHidden;
 		int frameIndex = -1;
 		uint32 paletteVersion : 16 = 0;
+		uint32 streamerMode : 1 = 0;
 		uint32 storiesCount : 6 = 0;
 		uint32 storiesUnreadCount : 6 = 0;
 		uint32 storiesHasVideoStream : 1 = 0;

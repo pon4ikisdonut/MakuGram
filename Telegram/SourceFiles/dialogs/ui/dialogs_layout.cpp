@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_layout.h"
+#include "makugram/streamer_mode.h"
 #include "makugram/makugram_settings.h"
 #include "makugram/makugram_filter.h"
 
@@ -117,10 +118,9 @@ int PaintRightButtonImpl(QPainter &p, const PaintContext &context) {
 		Assert(rightButton->st != nullptr);
 
 		const auto size = rightButton->bg.size() / style::DevicePixelRatio();
-		const auto left = context.width
-			- size.width()
-			- rightButton->st->margin.right();
-		const auto top = rightButton->st->margin.top();
+		const auto rect = RightButtonRect(*rightButton, context.width, context.compact);
+		const auto left = rect.x();
+		const auto top = rect.y();
 		p.drawImage(
 			left,
 			top,
@@ -455,7 +455,7 @@ void PaintDialogDate(
 
 template <typename PaintItemCallback>
 void PaintRow(
-		QPainter &p,
+		QPainter &target,
 		not_null<const BasicRow*> row,
 		QRect geometry,
 		not_null<Entry*> entry,
@@ -468,7 +468,7 @@ void PaintRow(
 		HistoryItem *item,
 		const Data::Draft *draft,
 		TimeId date,
-		const PaintContext &context,
+		PaintContext context,
 		const FakeRow *fakeRow,
 		BadgesState badgesState,
 		base::flags<Flag> flags,
@@ -499,59 +499,60 @@ void PaintRow(
 		swipeMirrored = !context.quickActionContext->data.inverted;
 	}
 	if (swipeTranslation) {
-		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
+		target.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	p.fillRect(geometry, bg);
+	target.fillRect(geometry, bg);
 	if (!(flags & Flag::TopicJumpRipple)) {
 		auto ripple = context.active
 			? st::dialogsRippleBgActive
 			: st::dialogsRippleBg;
-		row->paintRipple(p, 0, 0, context.width, &ripple->c);
+		row->paintRipple(target, 0, 0, context.width, &ripple->c);
 	}
 
 	const auto compact = !fakeRow && !context.search && MakuGram::Settings::instance().compactChatList();
-	const auto userpicLeft = compact ? 13 : context.st->padding.left();
-	const auto userpicTop = compact ? 5 : context.st->padding.top();
-	const auto userpicSize = compact ? 32 : context.st->photoSize;
+	context.compact = compact;
+	const auto userpicLeft = compact ? st::dialogsCompactPhotoLeft : context.st->padding.left();
+	const auto userpicTop = compact ? st::dialogsCompactPhotoTop : context.st->padding.top();
+	const auto userpicSize = compact ? st::dialogsCompactPhotoSize : context.st->photoSize;
 
 	if (flags & Flag::SavedMessages) {
 		EmptyUserpic::PaintSavedMessages(
-			p,
+			target,
 			userpicLeft,
 			userpicTop,
 			context.width,
 			userpicSize);
 	} else if (flags & Flag::RepliesMessages) {
 		EmptyUserpic::PaintRepliesMessages(
-			p,
+			target,
 			userpicLeft,
 			userpicTop,
 			context.width,
 			userpicSize);
 	} else if (flags & Flag::HiddenAuthor) {
 		EmptyUserpic::PaintHiddenAuthor(
-			p,
+			target,
 			userpicLeft,
 			userpicTop,
 			context.width,
 			userpicSize);
 	} else if (flags & Flag::MyNotes) {
 		EmptyUserpic::PaintMyNotes(
-			p,
+			target,
 			userpicLeft,
 			userpicTop,
 			context.width,
 			userpicSize);
 	} else if (!from && hiddenSenderInfo) {
 		hiddenSenderInfo->emptyUserpic.paintCircle(
-			p,
+			target,
 			userpicLeft,
 			userpicTop,
 			context.width,
 			userpicSize);
 	} else if (!(flags & Flag::AllowUserOnline)) {
 		PaintUserpic(
-			p,
+			target,
 			entry,
 			from,
 			videoUserpic,
@@ -559,7 +560,7 @@ void PaintRow(
 			context);
 	} else {
 		row->paintUserpic(
-			p,
+			target,
 			entry,
 			from,
 			videoUserpic,
@@ -571,19 +572,21 @@ void PaintRow(
 				&& !item->isEmpty()));
 	}
 
-	const auto nameleft = compact ? 53 : context.st->nameLeft;
+	const auto nameleft = compact ? st::dialogsCompactNameLeft : context.st->nameLeft;
 	if (context.topicsExpanded > 0.) {
-		PaintExpandedTopicsBar(p, context.topicsExpanded);
+		PaintExpandedTopicsBar(target, context.topicsExpanded);
 	}
 	if (context.narrow) {
 		if (!draft && item && !item->isEmpty()) {
-			PaintNarrowCounter(p, context, badgesState);
+			PaintNarrowCounter(target, context, badgesState);
 		}
 		return;
 	}
 
+	MakuGram::StreamerTextLayer textLayer(target, geometry.size());
+	auto &p = textLayer.painter();
 	const auto nametop = compact
-		? (42 - st::semiboldFont->height) / 2
+		? (geometry.height() - st::semiboldFont->height) / 2
 		: context.st->nameTop;
 	auto namewidth = context.width - nameleft - context.st->padding.right();
 	auto rectForName = QRect(
@@ -613,7 +616,7 @@ void PaintRow(
 			: custom.isEmpty()
 			? tr::lng_badge_psa_default(tr::now)
 			: custom;
-		PaintRowTopRight(p, text, rectForName, context);
+		PaintRowTopRight(target, text, rectForName, context);
 	} else if (verifyInfo) {
 		if (!rowBadge.ready(verifyInfo)) {
 			rowBadge.set(
@@ -637,7 +640,7 @@ void PaintRow(
 	auto texttop = context.st->textTop;
 	if (compact) {
 		const auto availableAfterBadges = PaintWideCounter(
-			p,
+			target,
 			context,
 			badgesState,
 			nametop,
@@ -648,11 +651,11 @@ void PaintRow(
 			rectForName.setWidth(rectForName.width() - badgesUsed);
 		}
 		if (!promoted) {
-			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
+			PaintDialogDate(target, entry, fakeRow, date, rectForName, context);
 		}
 	} else if (const auto folder = entry->asFolder()) {
 		const auto availableWidth = PaintWideCounter(
-			p,
+			target,
 			context,
 			badgesState,
 			texttop,
@@ -671,7 +674,7 @@ void PaintRow(
 		const auto displayPinnedIcon = entry->isPinnedDialog(context.filter)
 			&& (context.filter || !entry->fixedOnTopIndex());
 		const auto availableWidth = PaintWideCounter(
-			p,
+			target,
 			context,
 			badgesState,
 			texttop,
@@ -710,11 +713,11 @@ void PaintRow(
 		|| (supportMode
 			&& entry->session().supportHelper().isOccupiedBySomeone(history))) {
 		if (!promoted) {
-			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
+			PaintDialogDate(target, entry, fakeRow, date, rectForName, context);
 		}
 
 		auto availableWidth = namewidth;
-		if (const auto used = PaintRightButton(p, context)) {
+		if (const auto used = PaintRightButton(target, context)) {
 			availableWidth -= used;
 		} else if (entry->isPinnedDialog(context.filter)
 			&& (context.filter || !entry->fixedOnTopIndex())) {
@@ -812,11 +815,11 @@ void PaintRow(
 		}
 	} else if (!item) {
 		if (hintDateShown) {
-			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
+			PaintDialogDate(target, entry, fakeRow, date, rectForName, context);
 		}
 
 		auto availableWidth = namewidth;
-		if (const auto used = PaintRightButton(p, context)) {
+		if (const auto used = PaintRightButton(target, context)) {
 			availableWidth -= used;
 		} else if (entry->isPinnedDialog(context.filter)
 			&& (context.filter || !entry->fixedOnTopIndex())) {
@@ -855,13 +858,13 @@ void PaintRow(
 		}
 	} else if (!item->isEmpty()) {
 		if ((thread || sublist) && !promoted) {
-			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
+			PaintDialogDate(target, entry, fakeRow, date, rectForName, context);
 		}
 
-		paintItemCallback(nameleft, namewidth);
+		paintItemCallback(p, nameleft, namewidth);
 	} else {
 		if (hintDateShown) {
-			PaintDialogDate(p, entry, fakeRow, date, rectForName, context);
+			PaintDialogDate(target, entry, fakeRow, date, rectForName, context);
 		}
 		if (entry->isPinnedDialog(context.filter)
 			&& (context.filter || !entry->fixedOnTopIndex())) {
@@ -1073,8 +1076,9 @@ void PaintRow(
 				+ (tag->width() / style::DevicePixelRatio());
 		}
 	}
+	textLayer.finish();
 	if (swipeTranslation) {
-		p.translate(swipeMirrored ? -swipeTranslation : swipeTranslation, 0);
+		target.translate(swipeMirrored ? -swipeTranslation : swipeTranslation, 0);
 		const auto swipeActionRect = QRectF(
 			swipeMirrored
 				? geometry.x()
@@ -1082,17 +1086,17 @@ void PaintRow(
 			geometry.y(),
 			swipeTranslation,
 			geometry.height());
-		p.setClipRect(swipeActionRect);
+		target.setClipRect(swipeActionRect);
 		const auto labelType = context.quickActionContext->label;
-		p.fillRect(swipeActionRect, ResolveQuickActionBg(labelType));
+		target.fillRect(swipeActionRect, ResolveQuickActionBg(labelType));
 		if (context.quickActionContext->data.reachRatio) {
-			p.setPen(Qt::NoPen);
-			p.setBrush(ResolveQuickActionBgActive(labelType));
+			target.setPen(Qt::NoPen);
+			target.setBrush(ResolveQuickActionBgActive(labelType));
 			const auto r = swipeTranslation
 				* context.quickActionContext->data.reachRatio;
 			const auto offset = st::dialogsQuickActionSize
 				+ st::dialogsQuickActionSize / 2.;
-			p.drawEllipse(
+			target.drawEllipse(
 				QPointF(
 					swipeMirrored
 						? (geometry.x() + offset)
@@ -1104,7 +1108,7 @@ void PaintRow(
 		const auto quickWidth = st::dialogsQuickActionSize * 3;
 		if (context.quickActionContext->icon) {
 			DrawQuickAction(
-				p,
+				target,
 				QRect(
 					swipeMirrored
 						? geometry.x()
@@ -1115,7 +1119,7 @@ void PaintRow(
 				context.quickActionContext->icon.get(),
 				labelType);
 		}
-		p.setClipping(false);
+		target.setClipping(false);
 	}
 	const auto quick = context.quickActionContext;
 	if (quick && quick->staticFeedback && quick->icon) {
@@ -1124,14 +1128,14 @@ void PaintRow(
 			? 0
 			: geometry.width() - size;
 		const auto rect = QRect(x, 0, size, geometry.height());
-		p.fillRect(rect, ResolveQuickActionBg(quick->label));
-		DrawQuickAction(p, rect, quick->icon.get(), quick->label);
+		target.fillRect(rect, ResolveQuickActionBg(quick->label));
+		DrawQuickAction(target, rect, quick->icon.get(), quick->label);
 	} else if (quick && quick->ripple && quick->rippleFg) {
 		const auto ripple = ResolveQuickActionBg(quick->label);
 		const auto size = st::dialogsQuickActionRippleSize;
 		const auto x = geometry.width() - size;
-		quick->ripple->paint(p, x, 0, size, &ripple->c);
-		quick->rippleFg->paint(p, x, 0, size, &st::premiumButtonFg->c);
+		quick->ripple->paint(target, x, 0, size, &ripple->c);
+		quick->rippleFg->paint(target, x, 0, size, &st::premiumButtonFg->c);
 		if (quick->ripple->empty()) {
 			quick->ripple.reset();
 		}
@@ -1262,7 +1266,7 @@ void RowPainter::Paint(
 			? Flag::HiddenAuthor
 			: Flag(0))
 		| (row->topicJumpRipple() ? Flag::TopicJumpRipple : Flag(0));
-	const auto paintItemCallback = [&](int nameleft, int namewidth) {
+	const auto paintItemCallback = [&](QPainter &text, int nameleft, int namewidth) {
 		const auto texttop = context.st->textTop;
 		const auto availableWidth = PaintWideCounter(
 			p,
@@ -1283,7 +1287,7 @@ void RowPainter::Paint(
 			st::dialogsTextFont->height);
 		const auto actionWasPainted = ShowSendActionInDialogs(thread)
 			? thread->sendActionPainter()->paint(
-				p,
+				text,
 				rect.x(),
 				rect.y(),
 				rect.width(),
@@ -1319,7 +1323,7 @@ void RowPainter::Paint(
 			if ((forum || monoforum) && !plain) {
 				rect.setHeight(context.st->topicsHeight + rect.height());
 			}
-			view->paint(p, rect, context);
+			view->paint(text, rect, context);
 		}
 	};
 	PaintRow(
@@ -1396,7 +1400,7 @@ void RowPainter::Paint(
 		: BadgesState();
 	const auto displayPinnedIcon = false;
 
-	const auto paintItemCallback = [&](int nameleft, int namewidth) {
+	const auto paintItemCallback = [&](QPainter &text, int nameleft, int namewidth) {
 		const auto texttop = context.st->textTop;
 		const auto availableWidth = PaintWideCounter(
 			p,
@@ -1420,7 +1424,7 @@ void RowPainter::Paint(
 				row->repaint(),
 				previewOptions);
 		}
-		view.paint(p, itemRect, context);
+		view.paint(text, itemRect, context);
 	};
 	const auto showSavedMessages = history
 		&& history->peer->isSelf()
@@ -1529,6 +1533,14 @@ void PaintCollapsedRow(
 			unreadTop,
 			st);
 	}
+}
+
+QRect RightButtonRect(const RightButton &button, int width, bool compact) {
+	const auto size = button.bg.size() / style::DevicePixelRatio();
+	const auto top = compact
+		? (st::dialogsCompactHeight - size.height()) / 2
+		: button.st->margin.top();
+	return QRect(QPoint(width - size.width() - button.st->margin.right(), top), size);
 }
 
 int PaintRightButton(QPainter &p, const PaintContext &context) {

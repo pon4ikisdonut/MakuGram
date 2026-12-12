@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
+#include "makugram/streamer_mode.h"
 #include "makugram/makugram_settings.h"
 
 #include "api/api_chat_filters.h"
@@ -435,6 +436,8 @@ InnerWidget::InnerWidget(
 
 	MakuGram::Settings::instance().streamerModeChanges(
 	) | rpl::on_next([=] {
+		_rowsScrollCache.clear();
+		_cachedRows.clear();
 		update();
 	}, lifetime());
 
@@ -2178,6 +2181,8 @@ void InnerWidget::paintPeerSearchResult(
 	}
 	QRect rectForName(nameleft, context.st->nameTop, namewidth, st::semiboldFont->height);
 
+	MakuGram::StreamerTextLayer textLayer(p, fullRect.size());
+	auto &text = textLayer.painter();
 	if (result->name.isEmpty()) {
 		result->name.setText(
 			st::semiboldTextStyle,
@@ -2195,15 +2200,15 @@ void InnerWidget::paintPeerSearchResult(
 		}
 		const auto &st = Ui::VerifiedStyle(context);
 		const auto position = rectForName.topLeft();
-		const auto skip = result->badge.drawVerified(p, position, st);
+		const auto skip = result->badge.drawVerified(text, position, st);
 		rectForName.setLeft(position.x() + skip + st::dialogsChatTypeSkip);
 	} else if (const auto chatTypeIcon = Ui::ChatTypeIcon(peer, context)) {
-		chatTypeIcon->paint(p, rectForName.topLeft(), context.width);
+		chatTypeIcon->paint(text, rectForName.topLeft(), context.width);
 		rectForName.setLeft(rectForName.left()
 			+ chatTypeIcon->width()
 			+ st::dialogsChatTypeSkip);
 	}
-	const auto badgeWidth = result->badge.drawGetWidth(p, {
+	const auto badgeWidth = result->badge.drawGetWidth(text, {
 		.peer = peer,
 		.rectForName = rectForName,
 		.nameWidth = result->name.maxWidth(),
@@ -2240,29 +2245,29 @@ void InnerWidget::paintPeerSearchResult(
 	rectForName.setWidth(rectForName.width() - badgeWidth);
 
 	QRect tr(context.st->textLeft, context.st->textTop, namewidth, st::dialogsTextFont->height);
-	p.setFont(st::dialogsTextFont);
+	text.setFont(st::dialogsTextFont);
 	QString username = peer->username();
 	if (!context.active && username.startsWith(_peerSearchQuery, Qt::CaseInsensitive)) {
 		auto first = '@' + username.mid(0, _peerSearchQuery.size());
 		auto second = username.mid(_peerSearchQuery.size());
 		auto w = st::dialogsTextFont->width(first);
 		if (w >= tr.width()) {
-			p.setPen(st::dialogsTextFgService);
-			p.drawText(tr.left(), tr.top() + st::dialogsTextFont->ascent, st::dialogsTextFont->elided(first, tr.width()));
+			text.setPen(st::dialogsTextFgService);
+			text.drawText(tr.left(), tr.top() + st::dialogsTextFont->ascent, st::dialogsTextFont->elided(first, tr.width()));
 		} else {
-			p.setPen(st::dialogsTextFgService);
-			p.drawText(tr.left(), tr.top() + st::dialogsTextFont->ascent, first);
-			p.setPen(st::dialogsTextFg);
-			p.drawText(tr.left() + w, tr.top() + st::dialogsTextFont->ascent, st::dialogsTextFont->elided(second, tr.width() - w));
+			text.setPen(st::dialogsTextFgService);
+			text.drawText(tr.left(), tr.top() + st::dialogsTextFont->ascent, first);
+			text.setPen(st::dialogsTextFg);
+			text.drawText(tr.left() + w, tr.top() + st::dialogsTextFont->ascent, st::dialogsTextFont->elided(second, tr.width() - w));
 		}
 	} else {
-		p.setPen(context.active ? st::dialogsTextFgActive : st::dialogsTextFgService);
-		p.drawText(tr.left(), tr.top() + st::dialogsTextFont->ascent, st::dialogsTextFont->elided('@' + username, tr.width()));
+		text.setPen(context.active ? st::dialogsTextFgActive : st::dialogsTextFgService);
+		text.drawText(tr.left(), tr.top() + st::dialogsTextFont->ascent, st::dialogsTextFont->elided('@' + username, tr.width()));
 	}
 
-	p.setPen(context.active ? st::dialogsTextFgActive : st::dialogsNameFg);
+	text.setPen(context.active ? st::dialogsTextFgActive : st::dialogsNameFg);
 	result->name.draw(
-		p,
+		text,
 		{
 			.position = rectForName.topLeft(),
 			.availableWidth = rectForName.width(),
@@ -2470,7 +2475,7 @@ bool InnerWidget::lookupIsInBotAppButton(
 	if (const auto user = MaybeBotWithApp(row)) {
 		const auto it = _rightButtons.find(user->id);
 		if (it != _rightButtons.end()) {
-			return lookupIsInRightButton(it->second, localPosition);
+			return lookupIsInRightButton(it->second, localPosition, MakuGram::Settings::instance().compactChatList());
 		}
 	}
 	return false;
@@ -2478,17 +2483,13 @@ bool InnerWidget::lookupIsInBotAppButton(
 
 bool InnerWidget::lookupIsInRightButton(
 		const RightButton &button,
-		QPoint localPosition) {
-	if (!button.st) {
+		QPoint localPosition,
+		bool compact) {
+	if (!button.st || width() < st::columnMinimalWidthLeft) {
 		return false;
 	}
 
-	const auto s = button.bg.size() / style::DevicePixelRatio();
-	const auto r = QRect(
-		width() - s.width() - button.st->margin.right(),
-		button.st->margin.top(),
-		s.width(),
-		s.height());
+	const auto r = Ui::RightButtonRect(button, width(), compact);
 	return r.contains(localPosition);
 }
 
@@ -2903,9 +2904,8 @@ bool InnerWidget::addRightButtonRipple(QPoint origin, Fn<void()> updateCallback)
 				}
 			});
 	}
-	const auto shift = QPoint(
-		width() - size.width() - _pressedRightButtonData->st->margin.right(),
-		_pressedRightButtonData->st->margin.top());
+	const auto compact = _peerSearchPressed < 0 && MakuGram::Settings::instance().compactChatList();
+	const auto shift = Ui::RightButtonRect(*data, width(), compact).topLeft();
 	_pressedRightButtonData->ripple->add(origin - shift);
 	return true;
 }

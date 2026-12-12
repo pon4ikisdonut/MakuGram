@@ -89,6 +89,11 @@ dialogsDateFont: font(13px);
 dialogsDateSkip: 5px;
 
 dialogsRowHeight: 62px;
+dialogsCompactHeight: 42px;
+dialogsCompactPhotoSize: 32px;
+dialogsCompactPhotoLeft: 13px;
+dialogsCompactPhotoTop: 5px;
+dialogsCompactNameLeft: 53px;
 dialogsFilterPadding: point(7px, 7px);
 dialogsFilterSkip: 4px;
 

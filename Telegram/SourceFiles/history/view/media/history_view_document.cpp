@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_document.h"
+#include "makugram/streamer_mode.h"
+#include "makugram/makugram_settings.h"
 
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
@@ -2165,7 +2167,11 @@ bool DrawThumbnailAsSongCover(
 			std::move(selectedCover),
 			Qt::ColorOnly);
 	}
-	p.drawPixmap(rect.topLeft(), cover);
+	if (dataMedia->owner()->isVideoMessage() && MakuGram::Settings::instance().streamerMode()) {
+		MakuGram::DrawBlurredRound(p, rect, cover.toImage());
+	} else {
+		p.drawPixmap(rect.topLeft(), cover);
+	}
 
 	return true;
 }

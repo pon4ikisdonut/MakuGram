@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_news_row.h"
+#include "makugram/streamer_mode.h"
 
 #include "api/api_news_settings.h"
 #include "base/unixtime.h"
@@ -1461,6 +1462,8 @@ void NewsRow::paint(QPainter &p, const NewsRowPaintContext &context) {
 			_height,
 			context.width);
 	}
+	MakuGram::StreamerTextLayer details(p, QSize(context.width, _height));
+	auto &privateContent = details.painter();
 	paintHeader(p, context);
 	auto loading = false;
 	if (expanded) {
@@ -1473,18 +1476,18 @@ void NewsRow::paint(QPainter &p, const NewsRowPaintContext &context) {
 				context.selected ? st::dialogsDateFgOver : st::dialogsDateFg,
 				context.width);
 		}
-		paintExpandedText(p, context, layout);
+		paintExpandedText(privateContent, context, layout);
 		loading = paintPreview(
-			p,
+			privateContent,
 			context,
 			layout.media,
 			layout.mediaSlot,
 			ImageRoundRadius::Large);
 	} else {
 		const auto thumb = ShortThumbRect(_metrics, context.width);
-		paintText(p, context);
+		paintText(privateContent, context);
 		loading = paintPreview(
-			p,
+			privateContent,
 			context,
 			thumb,
 			thumb,
@@ -1700,7 +1703,8 @@ void NewsRow::paintHeader(QPainter &p, const NewsRowPaintContext &context) {
 			nameHeight,
 			width);
 		p.setPen(context.selected ? st::dialogsNameFgOver : st::dialogsNameFg);
-		_history->chatListNameText().draw(p, {
+		MakuGram::StreamerTextLayer title(p, name);
+		_history->chatListNameText().draw(title.painter(), {
 			.position = name.topLeft(),
 			.availableWidth = header.nameWidth,
 			.elisionLines = 1,

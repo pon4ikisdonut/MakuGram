@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peer_list_box.h"
+#include "makugram/streamer_mode.h"
+#include "makugram/makugram_settings.h"
 
 #include "base/qt/qt_key_modifiers.h"
 #include "base/unixtime.h"
@@ -1191,6 +1193,10 @@ PeerListContent::PeerListContent(
 , _controller(controller)
 , _rowHeight(_st.item.height)
 , _rowsScrollCache([this] { update(); }) {
+	MakuGram::Settings::instance().streamerModeChanges() | rpl::on_next([=] {
+		_rowsScrollCache.clear();
+		update();
+	}, lifetime());
 	Ui::SetupSelectingScroll(this, [=](int pixels) {
 		_scrollToRequests.fire({ _visibleTop + pixels, -1 });
 	}, [=](QPoint globalPosition) {
@@ -2206,7 +2212,9 @@ void PeerListContent::paintRowContent(
 		st.photoPosition.y(),
 		outerWidth);
 
-	p.setPen(st::contactsNameFg);
+	MakuGram::StreamerTextLayer textLayer(p, QSize(outerWidth, _rowHeight));
+	auto &text = textLayer.painter();
+	text.setPen(st::contactsNameFg);
 
 	const auto skipRight = st.photoPosition.x();
 	const auto rightActionSize = row->rightActionSize();
@@ -2240,7 +2248,7 @@ void PeerListContent::paintRowContent(
 			- skipRight;
 	}
 	const auto leading = row->paintNameIconGetLeadingWidth(
-		p,
+		text,
 		[=] { updateRow(row); },
 		now,
 		namex,
@@ -2249,7 +2257,7 @@ void PeerListContent::paintRowContent(
 		selected);
 	namew -= leading;
 	namew -= row->paintNameIconGetWidth(
-		p,
+		text,
 		[=] { updateRowStatus(row); },
 		now,
 		namex + leading,
@@ -2259,10 +2267,10 @@ void PeerListContent::paintRowContent(
 		width(),
 		selected);
 	auto nameCheckedRatio = row->disabled() ? 0. : row->checkedRatio();
-	p.setPen(anim::pen(st.nameFg, st.nameFgChecked, nameCheckedRatio));
-	name.drawLeftElided(p, namex + leading, namey, namew, width());
+	text.setPen(anim::pen(st.nameFg, st.nameFgChecked, nameCheckedRatio));
+	name.drawLeftElided(text, namex + leading, namey, namew, width());
 
-	p.setFont(st::contactsStatusFont);
+	text.setFont(st::contactsStatusFont);
 	if (row->isSearchResult()
 		&& !_mentionHighlight.isEmpty()
 		&& peer
@@ -2278,24 +2286,25 @@ void PeerListContent::paintRowContent(
 			if (highlightedWidth > availableWidth) {
 				highlightedPart = st::contactsStatusFont->elided(highlightedPart, availableWidth);
 			}
-			p.setPen(st.statusFgActive);
-			Ui::DrawTextLeft(p, statusx, statusy, width(), highlightedPart);
+			text.setPen(st.statusFgActive);
+			Ui::DrawTextLeft(text, statusx, statusy, width(), highlightedPart);
 		} else {
 			grayedPart = st::contactsStatusFont->elided(grayedPart, availableWidth - highlightedWidth);
-			p.setPen(st.statusFgActive);
-			Ui::DrawTextLeft(p, statusx, statusy, width(), highlightedPart);
-			p.setPen(selected ? st.statusFgOver : st.statusFg);
+			text.setPen(st.statusFgActive);
+			Ui::DrawTextLeft(text, statusx, statusy, width(), highlightedPart);
+			text.setPen(selected ? st.statusFgOver : st.statusFg);
 			Ui::DrawTextLeft(
-				p,
+				text,
 				statusx + highlightedWidth,
 				statusy,
 				width(),
 				grayedPart);
 		}
 	} else {
-		row->paintStatusText(p, st, statusx, statusy, statusw, width(), selected);
+		row->paintStatusText(text, st, statusx, statusy, statusw, width(), selected);
 	}
 
+	textLayer.finish();
 	row->elementsPaint(
 		p,
 		width(),

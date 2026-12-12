@@ -1518,7 +1518,7 @@ void ShowAppearanceBox(not_null<Window::SessionController*> controller) {
 			},
 			Tr::Value(
 				QString::fromUtf8("Скрывает строку предпросмотра последнего сообщения и уменьшает высоту строк чатов, умещая в два раза больше диалогов на экране."),
-				u"Hides last message preview line and reduces chat row height, fitting twice as many chats on screen."_q));
+				u"Shows more chats by using shorter rows and hiding message previews."_q));
 
 		AddCheckboxRow(
 			box,
@@ -1681,18 +1681,40 @@ void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 			QString::fromUtf8("Режим стримера"),
 			u"Streamer Mode"_q));
 
+		box->addRow(object_ptr<Ui::FlatLabel>(
+			box,
+			rpl::combine(
+				MakuGram::Settings::instance().streamerModeValue(),
+				Tr::Value(u"Режим стримера включён"_q, u"Streamer mode is on"_q),
+				Tr::Value(u"Режим стримера выключен"_q, u"Streamer mode is off"_q)
+			) | rpl::map([](bool enabled, const QString &on, const QString &off) {
+				return enabled ? on : off;
+			}),
+			st::boxLabel), st::boxRowPadding);
+
 		AddCheckboxRow(
 			box,
 			Tr::Value(
-				QString::fromUtf8("Включить режим стримера"),
-				u"Enable Streamer Mode"_q),
-			MakuGram::Settings::instance().streamerMode(),
+				QString::fromUtf8("Всегда включать режим стримера"),
+				u"Keep streamer mode on"_q),
+			MakuGram::Settings::instance().manualStreamerMode(),
 			[=](bool checked) {
 				MakuGram::Settings::instance().setStreamerMode(checked);
 			},
 			Tr::Value(
-				QString::fromUtf8("Скрывает номера телефонов и числовой ID профилей, а также размывает все аватарки пользователей и каналов во всём приложении для защиты личных данных при записи видео, демонстрации экрана или стриминге."),
-				u"Hides phone numbers and profile IDs, and blurs all user and channel avatars across the app to protect personal data during streaming or screen recording."_q));
+				QString::fromUtf8("Размывает аватары, имена и превью в списках чатов, а также видеосообщения-кружки. Скрывает номера телефонов и ID профилей."),
+				u"Blurs profile pictures, chat names, message previews, and video messages. Hides phone numbers and profile IDs."_q));
+
+		AddCheckboxRow(
+			box,
+			Tr::Value(u"Автоматически включать при запуске OBS"_q,
+				u"Enable automatically when OBS Studio is running"_q),
+			MakuGram::Settings::instance().streamerModeWithObs(),
+			[=](bool checked) {
+				MakuGram::Settings::instance().setStreamerModeWithObs(checked);
+			},
+			Tr::Value(u"После закрытия OBS режим выключится, если он не включён вручную."_q,
+				u"Turns off when OBS Studio closes unless you enabled streamer mode manually."_q));
 
 		box->addButton(tr::lng_close(), [=] {
 			box->closeBox();
@@ -1898,7 +1920,7 @@ void BuildMakuGramSection(SectionBuilder &builder) {
 		.title = Tr::Value(QString::fromUtf8("Режим стримера"), u"Streamer Mode"_q),
 		.icon = { &st::menuIconPermissions },
 		.onClick = [=] { ShowStreamerModeBox(controller); },
-		.keywords = { u"stream"_q, u"streamer"_q, u"blur"_q, u"стрим"_q, u"стример"_q, u"блюр"_q, u"аватарки"_q, u"приватность"_q },
+		.keywords = { u"obs"_q, u"stream"_q, u"streamer"_q, u"blur"_q, u"стрим"_q, u"стример"_q, u"блюр"_q, u"аватарки"_q, u"приватность"_q },
 	});
 
 	builder.addButton({

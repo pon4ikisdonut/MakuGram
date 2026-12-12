@@ -79,6 +79,7 @@ struct PaintContext {
 	bool narrow = false;
 	bool displayUnreadInfo = false;
 	bool insideCommunity = false;
+	bool compact = false;
 };
 
 extern const char kOptionDialogsMuteIcon[];
@@ -121,6 +122,7 @@ void PaintCollapsedRow(
 	int unread,
 	const PaintContext &context);
 
+[[nodiscard]] QRect RightButtonRect(const RightButton &button, int width, bool compact);
 int PaintRightButton(QPainter &p, const PaintContext &context);
 
 } // namespace Dialogs::Ui
