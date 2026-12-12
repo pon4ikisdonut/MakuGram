@@ -1758,28 +1758,6 @@ void ShowAboutBox(not_null<Window::SessionController*> controller) {
 			MakuGram::CheckForUpdates(controller, /*silent=*/false);
 		});
 
-		const auto radugaChatBtn = box->addRow(
-			object_ptr<Ui::RoundButton>(
-				box,
-				Tr::Value(
-					QString::fromUtf8("Чат ОПГ «Радуга»"),
-					u"Chat OPG «Raduga»"_q),
-				TelegramButtonStyle()),
-			style::margins(
-				st::boxRowPadding.left(),
-				4,
-				st::boxRowPadding.right(),
-				4));
-		radugaChatBtn->setFullWidth(buttonWidth);
-		radugaChatBtn->setFullRadius(true);
-		radugaChatBtn->setClickedCallback([=] {
-			UrlClickHandler::Open(
-				u"https://t.me/OPG_R4duga"_q,
-				QVariant::fromValue(ClickHandlerContext{
-					.sessionWindow = base::make_weak(controller),
-				}));
-		});
-
 		const auto authorTgBtn = box->addRow(
 			object_ptr<Ui::RoundButton>(
 				box,
