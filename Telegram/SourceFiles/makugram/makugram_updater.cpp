@@ -131,14 +131,12 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 	const auto modulesDst = cExeDir() + u"modules"_q;
 	const auto updateDir = cWorkingDir() + u"tupdates/makugram"_q;
 
-	// 1. Remove previous .old if exists
 	SetFileAttributesW(reinterpret_cast<const wchar_t*>(currentExe.utf16()), FILE_ATTRIBUTE_NORMAL);
 	if (QFile::exists(oldExe)) {
 		SetFileAttributesW(reinterpret_cast<const wchar_t*>(oldExe.utf16()), FILE_ATTRIBUTE_NORMAL);
 		QFile::remove(oldExe);
 	}
 
-	// 2. Try direct rename (succeeds in portable / writable folders)
 	if (QFile::rename(currentExe, oldExe)) {
 		bool placed = false;
 		if (QFile::rename(newExePath, currentExe)) {
@@ -185,7 +183,7 @@ bool ApplyUpdateAndRestart(const QString &newExePath, QString *outError = nullpt
 		}
 	}
 
-	// 3. Fallback: if running from Program Files without admin rights, elevate via UAC PowerShell.
+	// Fallback: if running from Program Files without admin rights, elevate via UAC PowerShell.
 	// Relaunch is performed by a detached non-elevated PowerShell watcher started by this
 	// non-elevated process, so the updated MakuGramR.exe never inherits an admin token.
 	const auto psEscape = [](QString s) {
@@ -627,7 +625,6 @@ private:
 					}
 #endif
 
-					// Fallback to browser if no direct download asset found
 					if (release.asset.url.isEmpty()) {
 						UrlClickHandler::Open(release.htmlUrl.isEmpty()
 							? u"https://github.com/%1/releases/latest"_q.arg(kGitHubRepo)
@@ -642,7 +639,6 @@ private:
 						return;
 					}
 
-					// Start in-app download!
 					if (btn) {
 						btn->setEnabled(false);
 						btn->setText(Tr::Value(u"Загрузка..."_q, u"Downloading..."_q));
@@ -885,17 +881,11 @@ private:
 
 			*weakActionBtn = actionBtn;
 
-			box->addButton(tr::lng_cancel(), [=] {
+			box->addLeftButton(tr::lng_cancel(), [=] {
 				if (session->reply) {
 					session->reply->abort();
 				}
 				box->closeBox();
-			});
-
-			box->addLeftButton(Tr::Value(u"Открыть в GitHub"_q, u"Open on GitHub"_q), [=] {
-				UrlClickHandler::Open(release.htmlUrl.isEmpty()
-					? u"https://github.com/%1/releases/latest"_q.arg(kGitHubRepo)
-					: release.htmlUrl);
 			});
 
 			box->lifetime().add([=] {

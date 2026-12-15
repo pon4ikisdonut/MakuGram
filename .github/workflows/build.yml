@@ -180,7 +180,7 @@ jobs:
 
       - name: Prune intermediate files
         shell: bash
-        run: bash "$TBUILD/$REPO_NAME/Telegram/build/prune_libraries.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+        run: bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
 
       - name: Save ThirdParty cache
         if: steps.cache-third-party.outputs.cache-hit != 'true'
@@ -317,7 +317,7 @@ jobs:
           sudo apt update
           sudo apt install -y python3-jinja2
           cd Telegram/build/docker/centos_env
-          DOCKERFILE=$(DEBUG= LTO= python3 gen_dockerfile.py)
+          DOCKERFILE=$(DEBUG= LTO= /usr/bin/python3 gen_dockerfile.py)
           echo "$DOCKERFILE" > Dockerfile
           rm -rf __pycache__
 
@@ -429,14 +429,14 @@ jobs:
       CMAKE_GENERATOR: Ninja
       CMAKE_BUILD_TYPE: Release
       TDE2E: "51743dfd01dff6179e2d8f7095729caa4e2222e9"
-      WEBRTC: "3c0cd50d09e268004a9b83702692760da415e3e4"
+      WEBRTC: "b0f60203a4348eb4062346a18276170a499f9234"
       TLOTTIE: "92df98dc209bc39b1e567ec74a8c86a0af5239de"
       WALLET_ENGINE: "e59e0d89d7ee90c388bf36e3334c5b276f396697"
       TINYASR: "e034289132667fa8e87dd8d474a4dc59d447b2dc"
       TINYLID: "dc720ee2289ff0cbf5959a888294be1b928ac072"
       TMATH: "07d318749f99f6fb876d94191fb816595eb32eb3"
       TMARKDOWN: "dd7cf4866be733acc1e22becc257143f4720c198"
-      RUST_PATCHES: "4f7bfe7f831859ab0d7e5955fda39acece29d783"
+      RUST_PATCHES: "9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b"
       RUST_TOOLCHAIN: "1.96.1"
 
     steps:
@@ -457,7 +457,7 @@ jobs:
           if ! brew info "$ffmpeg_formula" >/dev/null 2>&1; then
             ffmpeg_formula=ffmpeg
           fi
-          libs="ada-url $ffmpeg_formula jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
+          libs="ada-url dav1d $ffmpeg_formula jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
           brew install autoconf automake boost cmake libtool ninja pkg-config $libs
           BREW_PREFIX="$(brew --prefix)"
           echo "CMAKE_PREFIX_PATH=$(brew --prefix "$ffmpeg_formula"):$BREW_PREFIX/opt/openal-soft" >> $GITHUB_ENV
