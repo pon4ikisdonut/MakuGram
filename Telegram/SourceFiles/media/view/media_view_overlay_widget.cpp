@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_inner_widget.h"
 #include "makugram/makugram_settings.h"
 #include "makugram/makugram_lang.h"
+#include "makugram/makugram_recent_posts.h"
 
 #include "api/api_attached_stickers.h"
 #include "api/api_peer_photo.h"
@@ -2014,6 +2015,9 @@ void OverlayWidget::refreshNavVisibility() {
 		_leftNavVisible = _index && (*_index > 0);
 		_rightNavVisible = _index
 			&& (*_index + 1 < _instantViewMediaData->size());
+	} else if (_customMediaData) {
+		_leftNavVisible = nextCustomMediaEntity(-1).has_value();
+		_rightNavVisible = nextCustomMediaEntity(1).has_value();
 	} else if (_sharedMediaData) {
 		_leftNavVisible = nextSharedMediaEntity(-1).has_value();
 		_rightNavVisible = nextSharedMediaEntity(1).has_value();
@@ -3040,7 +3044,7 @@ void OverlayWidget::fillContextMenuActions(
 
 auto OverlayWidget::computeOverviewType() const
 -> std::optional<SharedMediaType> {
-	if (_instantViewMediaData) {
+	if (_instantViewMediaData || _customMediaData) {
 		return std::nullopt;
 	}
 	if (const auto mediaType = sharedMediaType()) {
@@ -3541,6 +3545,7 @@ void OverlayWidget::clearSession() {
 	_userPhotos = nullptr;
 	_instantViewMedia = nullptr;
 	_instantViewMediaData = std::nullopt;
+	_customMediaData = std::nullopt;
 	_collage = nullptr;
 	_translation->clear();
 	_session = nullptr;
@@ -3981,11 +3986,14 @@ void OverlayWidget::handleDocumentClick() {
 		_reShow = true;
 		Data::ResolveDocument(
 			findWindow(),
+			uiShow(),
 			_document,
 			_message,
 			_topicRootId,
 			_monoforumPeerId,
-			_drawButtonEnabled);
+			_drawButtonEnabled,
+			nullptr,
+			true);
 		if (_document && _document->loading() && !_radial.animating()) {
 			_radial.start(_documentMedia->progress());
 		}
@@ -4786,7 +4794,7 @@ void OverlayWidget::refreshMediaViewer() {
 	if (!validInstantViewMedia()) {
 		validateInstantViewMedia();
 	}
-	if (_instantViewMediaData) {
+	if (_instantViewMediaData || _customMediaData) {
 		_sharedMedia = nullptr;
 		_sharedMediaData = std::nullopt;
 		_sharedMediaDataKey = std::nullopt;
@@ -5192,6 +5200,9 @@ void OverlayWidget::show(OpenRequest request) {
 	}
 	_gallery = nullptr;
 	_openFileOrigin = {};
+	auto customMediaList = contextItem
+		? MakuGram::RecentPosts::TakePendingMediaPlaylist(contextItem->fullId())
+		: std::vector<FullMsgId>();
 	if (photo) {
 		if (contextItem && contextPeer) {
 			return;
@@ -5217,6 +5228,9 @@ void OverlayWidget::show(OpenRequest request) {
 		}
 
 		clearControlsState();
+		_customMediaData = (!story && !contextPeer && !customMediaList.empty())
+			? std::make_optional(std::move(customMediaList))
+			: std::optional<std::vector<FullMsgId>>();
 		_firstOpenedPeerPhoto = (contextPeer != nullptr);
 		_openFileOrigin = request.fileOrigin();
 		_gallery = request.gallery();
@@ -5261,6 +5275,9 @@ void OverlayWidget::show(OpenRequest request) {
 		}
 
 		clearControlsState();
+		_customMediaData = (!story && !call && !customMediaList.empty())
+			? std::make_optional(std::move(customMediaList))
+			: std::optional<std::vector<FullMsgId>>();
 		_openFileOrigin = request.fileOrigin();
 		_gallery = request.gallery();
 		if (_gallery) {
@@ -5326,6 +5343,9 @@ void OverlayWidget::displayPhoto(
 	}
 
 	refreshMediaViewer();
+	if (_message && !_customMediaData) {
+		MakuGram::RecentPosts::RecordViewedPost(_message);
+	}
 
 	_staticContent = QImage();
 	if (!_stories && _photo->videoCanBePlayed()) {
@@ -5434,6 +5454,9 @@ void OverlayWidget::displayDocument(
 
 	refreshMediaViewer();
 	if (_document) {
+		if (_message && !_customMediaData) {
+			MakuGram::RecentPosts::RecordViewedPost(_message);
+		}
 		if (_document->sticker()) {
 			if (const auto image = _documentMedia->getStickerLargeNow()) {
 				setStaticContent(image->original());
@@ -8603,6 +8626,14 @@ OverlayWidget::Entity OverlayWidget::entityByIndex(int index) const {
 		}
 	} else if (_instantViewMediaData) {
 		return entityForInstantViewMedia(index);
+	} else if (_customMediaData) {
+		const auto &items = *_customMediaData;
+		if (index >= 0 && index < int(items.size())) {
+			auto entity = entityForItemId(items[index]);
+			entity.topicRootId = MsgId();
+			entity.monoforumPeerId = PeerId();
+			return entity;
+		}
 	} else if (_sharedMediaData) {
 		return entityForSharedMedia(index);
 	} else if (_userPhotosData) {
@@ -8810,10 +8841,34 @@ void OverlayWidget::setSession(not_null<Main::Session*> session) {
 	}, _sessionLifetime);
 }
 
+std::optional<OverlayWidget::Entity> OverlayWidget::nextCustomMediaEntity(
+		int delta) const {
+	if (!_customMediaData || !_index || !delta) {
+		return std::nullopt;
+	}
+	const auto &items = *_customMediaData;
+	for (auto next = *_index + delta;
+		next >= 0 && next < int(items.size());
+		next += delta) {
+		auto entity = entityForItemId(items[next]);
+		if (entity.valid() && !v::is_null(entity.data)) {
+			entity.topicRootId = MsgId();
+			entity.monoforumPeerId = PeerId();
+			return entity;
+		}
+	}
+	return std::nullopt;
+}
+
 bool OverlayWidget::moveToNext(int delta) {
 	if (_stories) {
 		return _stories->subjumpFor(delta);
 	} else if (!_index) {
+		return false;
+	} else if (_customMediaData) {
+		if (const auto entity = nextCustomMediaEntity(delta)) {
+			return moveToEntity(*entity, delta);
+		}
 		return false;
 	} else if (_gallery || _instantViewMediaData || !_sharedMediaData) {
 		return moveToEntity(entityByIndex(*_index + delta), delta);
@@ -9791,6 +9846,7 @@ void OverlayWidget::clearBeforeHide() {
 	_userPhotosData = std::nullopt;
 	_instantViewMedia = nullptr;
 	_instantViewMediaData = std::nullopt;
+	_customMediaData = std::nullopt;
 	_collage = nullptr;
 	_collageData = std::nullopt;
 	clearStreaming();
@@ -9894,6 +9950,16 @@ void OverlayWidget::findCurrent() {
 			: std::nullopt;
 		_fullIndex = _index;
 		_fullCount = items.size();
+	} else if (_customMediaData) {
+		const auto &items = *_customMediaData;
+		const auto i = _message
+			? ranges::find(items, _message->fullId())
+			: end(items);
+		_index = (i != end(items))
+			? std::make_optional(int(i - begin(items)))
+			: std::nullopt;
+		_fullIndex = _index;
+		_fullCount = int(items.size());
 	} else if (_sharedMediaData) {
 		_index = _message
 			? _sharedMediaData->indexOf(_message->fullId())

@@ -2,7 +2,7 @@
 
 [![Build MakuGram](https://github.com/pon4ikisdonut/MakuGram/actions/workflows/build.yml/badge.svg)](https://github.com/pon4ikisdonut/MakuGram/actions/workflows/build.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/pon4ikisdonut/MakuGram?include_prereleases&label=release)](https://github.com/pon4ikisdonut/MakuGram/releases)
-**MakuGramR (Refresh)** — форк Telegram Desktop и MakuGram с расширенными возможностями модерации, приватности, встроенным WebSocket-прокси (TG WS Proxy) и полноценным режимом невидимки (Ghost Mode).
+**MakuGramR (Refresh)** — форк **MakuGram v1.2.0** и **Telegram Desktop v7.5.4** с расширенными возможностями модерации, приватности, встроенным WebSocket-прокси (TG WS Proxy) и полноценным режимом невидимки (Ghost Mode).
 
 ---
 

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_layout.h"
 #include "makugram/streamer_mode.h"
 #include "makugram/makugram_settings.h"
+#include "makugram/makugram_chat_grid.h"
 #include "makugram/makugram_filter.h"
 
 #include "base/options.h"
@@ -79,7 +80,8 @@ const auto kPsaBadgePrefix = "cloud_lng_badge_psa_";
 	if (!history || thread->asSublist()) {
 		return false;
 	} else if (const auto user = history->peer->asUser()) {
-		return !user->lastseen().isHidden();
+		return MakuGram::ChatGrid::ShowTypingInMiniatures()
+			|| !user->lastseen().isHidden();
 	}
 	return !history->peer->displayAsForum()
 		&& !history->amMonoforumAdmin();
@@ -242,8 +244,10 @@ int PaintBadges(
 		icon.paint(p, right - icon.width(), pinnedIconTop, context.width);
 		right -= icon.width() + st::dialogsUnreadPadding;
 	}
+	const auto showReactionBadge = badgesState.reaction
+		&& !MakuGram::Settings::instance().disableReactionNotifications();
 	if ((!narrow || (painted < 2))
-		&& (badgesState.mention || badgesState.reaction)) {
+		&& (badgesState.mention || showReactionBadge)) {
 		const auto muted = badgesState.mention
 			? badgesState.mentionMuted
 			: badgesState.reactionMuted;
@@ -512,6 +516,13 @@ void PaintRow(
 	const auto userpicTop = compact ? st::dialogsCompactPhotoTop : context.st->padding.top();
 	const auto userpicSize = compact ? st::dialogsCompactPhotoSize : context.st->photoSize;
 
+	const auto showTypingMini = !fakeRow
+		&& !context.search
+		&& MakuGram::ChatGrid::ShowTypingInMiniatures()
+		&& thread
+		&& ShowSendActionInDialogs(thread)
+		&& !thread->sendActionPainter()->actionText().isEmpty();
+
 	if (flags & Flag::SavedMessages) {
 		EmptyUserpic::PaintSavedMessages(
 			target,
@@ -567,6 +578,25 @@ void PaintRow(
 				&& !draft
 				&& item
 				&& !item->isEmpty()));
+	}
+	if (showTypingMini) {
+		const auto narrowHasBadge = context.narrow
+			&& !badgesState.empty()
+			&& !draft
+			&& item
+			&& !item->isEmpty();
+		MakuGram::ChatGrid::PaintTypingDotsBadge(
+			target,
+			userpicLeft,
+			userpicTop,
+			userpicSize,
+			context.active
+				? st::dialogsBgActive->c
+				: context.selected
+				? st::dialogsBgOver->c
+				: st::dialogsBg->c,
+			context.now,
+			narrowHasBadge);
 	}
 
 	const auto nameleft = compact ? st::dialogsCompactNameLeft : context.st->nameLeft;
@@ -647,7 +677,29 @@ void PaintRow(
 		if (badgesUsed > 0) {
 			rectForName.setWidth(rectForName.width() - badgesUsed);
 		}
-		if (!promoted) {
+		if (showTypingMini) {
+			const auto typingStr = thread->sendActionPainter()->actionText().trimmed();
+			const auto typingColor = context.active
+				? st::dialogsTextFgServiceActive
+				: context.selected
+				? st::dialogsTextFgServiceOver
+				: st::dialogsTextFgService;
+			p.setFont(st::dialogsDateFont);
+			const auto tw = st::dialogsDateFont->width(typingStr);
+			const auto maxTw = std::min(tw, std::max(0, rectForName.width() / 2));
+			if (maxTw > 0) {
+				p.setPen(typingColor);
+				p.drawText(
+					QRect(
+						rectForName.x() + rectForName.width() - maxTw,
+						nametop,
+						maxTw,
+						st::semiboldFont->height),
+					Qt::AlignRight | Qt::AlignVCenter,
+					st::dialogsDateFont->elided(typingStr, maxTw));
+				rectForName.setWidth(std::max(0, rectForName.width() - maxTw - st::dialogsDateSkip));
+			}
+		} else if (!promoted) {
 			PaintDialogDate(target, entry, fakeRow, date, rectForName, context);
 		}
 	} else if (const auto folder = entry->asFolder()) {
@@ -1131,8 +1183,13 @@ void PaintRow(
 		const auto ripple = ResolveQuickActionBg(quick->label);
 		const auto size = st::dialogsQuickActionRippleSize;
 		const auto x = geometry.width() - size;
-		quick->ripple->paint(target, x, 0, size, &ripple->c);
-		quick->rippleFg->paint(target, x, 0, size, &st::premiumButtonFg->c);
+		quick->ripple->paint(target, x, 0, geometry.width(), &ripple->c);
+		quick->rippleFg->paint(
+			target,
+			x,
+			0,
+			geometry.width(),
+			&st::premiumButtonFg->c);
 		if (quick->ripple->empty()) {
 			quick->ripple.reset();
 		}
@@ -1463,6 +1520,9 @@ QRect RowPainter::SendActionAnimationRect(
 		int fullWidth,
 		bool textUpdated) {
 	const auto &st = Row::ComputeSt(thread, filterId);
+	if (MakuGram::ChatGrid::ShowTypingInMiniatures()) {
+		return QRect(0, 0, fullWidth, std::max(st.height, 42));
+	}
 	const auto nameleft = st.nameLeft;
 	const auto namewidth = fullWidth - nameleft - st.padding.right();
 	const auto texttop = st.textTop;
