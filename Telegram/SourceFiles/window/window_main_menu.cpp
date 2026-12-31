@@ -749,29 +749,37 @@ void MainMenu::setupMenu() {
 			st::mainMenuButton,
 			std::move(descriptor));
 	};
-	const auto addBadgedAction = [&](
+	const auto addToggledAction = [&](
 			rpl::producer<QString> text,
 			IconDescriptor &&descriptor,
-			rpl::producer<bool> shown,
-			QDate firstPublicReleaseDateWithBadge,
-			int badgeExtraDays = 0) {
+			rpl::producer<bool> shown) {
 		const auto result = _menu->add(
 			object_ptr<Ui::SlideWrap<Ui::SettingsButton>>(
 				_menu,
 				CreateButtonWithIcon(
 					_menu,
-					rpl::duplicate(text),
+					std::move(text),
 					st::mainMenuButton,
 					std::move(descriptor))));
-		Ui::NewBadge::AddAfterButtonText(
-			result->entity(),
-			std::move(text),
-			st::mainMenuButton,
-			firstPublicReleaseDateWithBadge,
-			badgeExtraDays);
 		result->toggleOn(std::move(shown));
 		result->finishAnimating();
 		return result->entity();
+	};
+	const auto addBadgedAction = [&](
+			rpl::producer<QString> text,
+			IconDescriptor &&descriptor,
+			rpl::producer<bool> shown,
+			QDate firstPublicReleaseDateWithBadge) {
+		const auto result = addToggledAction(
+			rpl::duplicate(text),
+			std::move(descriptor),
+			std::move(shown));
+		Ui::NewBadge::AddAfterButtonText(
+			result,
+			std::move(text),
+			st::mainMenuButton,
+			firstPublicReleaseDateWithBadge);
+		return result;
 	};
 	const auto addToggleableAction = [&](
 			rpl::producer<QString> text,
@@ -1336,7 +1344,7 @@ void MainMenu::setupMenu() {
 			controller->showPeerHistory(controller->session().user());
 		});
 		const auto session = &controller->session();
-		addBadgedAction(
+		addToggledAction(
 			tr::lng_wallet_menu(),
 			{ &st::walletMenuIcon },
 			rpl::combine(
@@ -1350,9 +1358,7 @@ void MainMenu::setupMenu() {
 				)
 			) | rpl::map([](bool available, bool hidden) {
 				return available && !hidden;
-			}) | rpl::distinct_until_changed(),
-			QDate(2026, 10, 9),
-			14
+			}) | rpl::distinct_until_changed()
 		)->setClickedCallback([=] {
 			controller->window().hideSettingsAndLayer();
 			Wallet::ShowWallet(session);

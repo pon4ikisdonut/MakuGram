@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
+#include "core/core_settings.h"
 #include "core/version.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -52,9 +53,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
-#include <QtGui/QWindow>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
+#include <QtGui/QWindow>
 
 #if __has_include(<gio/gio.hpp>)
 #include <gio/gio.hpp>
@@ -330,7 +331,9 @@ Main::Session *System::findSession(uint64 sessionId) const {
 	for (const auto &[index, account] : Core::App().domain().accounts()) {
 		if (const auto session = account->maybeSession()) {
 			if (session->uniqueId() == sessionId) {
-				return session;
+				return session->updates().simRestricted()
+					? nullptr
+					: session;
 			}
 		}
 	}
@@ -369,6 +372,12 @@ System::SkipState System::skipNotification(
 			&& skipSentNotification(item, _sentReactionNotifications))
 		|| (type == Data::ItemNotificationType::PollVote
 			&& skipSentNotification(item, _sentPollVoteNotifications))) {
+		return { SkipState::Skip };
+	}
+	const auto &settings = Core::App().settings();
+	if (!settings.desktopNotify()
+		&& !settings.soundNotify()
+		&& !settings.flashBounceNotify()) {
 		return { SkipState::Skip };
 	}
 	return computeSkipState(notification);
@@ -543,6 +552,11 @@ void System::schedule(Data::ItemNotification notification) {
 				.when = timing.when,
 			});
 		}
+	} else {
+		thread->popNotification(notification);
+		if (skip.silent) {
+			return;
+		}
 	}
 	if (ready) {
 		if (!_waitTimer.isActive()
@@ -560,6 +574,12 @@ void System::clearAll() {
 	for (const auto &[thread, _] : _whenMaps) {
 		thread->clearNotifications();
 	}
+	clearPending();
+}
+
+void System::clearPending() {
+	_waitTimer.cancel();
+	clearGrouped();
 	_whenMaps.clear();
 	_whenAlerts.clear();
 	_shownIncoming.clear();
@@ -671,19 +691,26 @@ bool System::otherAccountSelected(not_null<Main::Session*> session) const {
 }
 
 bool System::allowsNotifications(not_null<Main::Session*> session) const {
-	return accountSelected(session)
-		|| ((&session->account() == &Core::App().domain().active())
-			&& !otherAccountSelected(session));
+	return !session->updates().simRestricted()
+		&& (accountSelected(session)
+			|| ((&session->account() == &Core::App().domain().active())
+				&& !otherAccountSelected(session)));
 }
 
-void System::selectAccounts(Main::Session *onlyChange, bool enabled) {
+void System::selectAccounts(
+		not_null<Main::Session*> onlyChange,
+		bool enabled) {
+	selectAccounts([=](not_null<Main::Session*> session) {
+		return (onlyChange == session) ? enabled : accountSelected(session);
+	});
+}
+
+void System::selectAccounts(Fn<bool(not_null<Main::Session*>)> isSelected) {
 	auto &app = Core::App();
 	auto any = false;
 	for (const auto &[index, account] : app.domain().accounts()) {
 		if (const auto session = account->maybeSession()) {
-			const auto selected = (!onlyChange || onlyChange == session)
-				? enabled
-				: accountSelected(session);
+			const auto selected = isSelected(session);
 			any |= selected;
 			if (session->settings().accountNotificationsMuted() == selected) {
 				session->settings().setAccountNotificationsMuted(!selected);
@@ -706,11 +733,7 @@ void System::selectAccounts(Main::Session *onlyChange, bool enabled) {
 
 void System::clearFromSession(not_null<Main::Session*> session) {
 	if (_lastHistorySessionId == session->uniqueId()) {
-		_waitForAllGroupedTimer.cancel();
-		_lastForwardedCount = 0;
-		_lastHistoryItemId = FullMsgId();
-		_lastHistorySessionId = 0;
-		_lastSoundId = {};
+		clearGrouped();
 	}
 	if (_manager) {
 		_manager->clearFromSession(session);
@@ -720,7 +743,16 @@ void System::clearFromSession(not_null<Main::Session*> session) {
 	});
 }
 
-void System::clearIncomingFromHistory(not_null<History*> history) {
+void System::clearIncomingFromHistory(
+		not_null<History*> history,
+		MsgId till) {
+	const auto last = history->lastServerMessage();
+	if (till && (!last || last->id > till)) {
+		clearReadIncoming(history, [=](not_null<HistoryItem*> item) {
+			return item->id <= till;
+		});
+		return;
+	}
 	if (_manager) {
 		_manager->clearFromHistory(history);
 	}
@@ -822,7 +854,8 @@ void System::rememberShownIncoming(
 		not_null<Data::Thread*> thread,
 		not_null<HistoryItem*> item) {
 	if (!item->out()
-		&& (thread->asTopic()
+		&& (thread->asHistory()
+			|| thread->asTopic()
 			|| thread->owningHistory()->amMonoforumAdmin())) {
 		_shownIncoming[thread].emplace(item->id);
 	}
@@ -838,14 +871,7 @@ void System::clearAllFast() {
 	if (_manager) {
 		_manager->clearAllFast();
 	}
-
-	_whenMaps.clear();
-	_whenAlerts.clear();
-	_shownIncoming.clear();
-	_waiters.clear();
-	_settingWaiters.clear();
-	_watchedTopics.clear();
-	_watchedSublists.clear();
+	clearPending();
 }
 
 void System::checkDelayed() {
@@ -888,7 +914,6 @@ void System::showGrouped() {
 	if (const auto session = findSession(_lastHistorySessionId)) {
 		const auto lastItem = session->data().message(_lastHistoryItemId);
 		if (lastItem && allowsNotifications(session)) {
-			_waitForAllGroupedTimer.cancel();
 			const auto thread = lastItem->maybeNotificationThread();
 			// A summary of several forwards may span threads, so skip it.
 			if (thread && _lastForwardedCount < 2) {
@@ -901,6 +926,11 @@ void System::showGrouped() {
 			});
 		}
 	}
+	clearGrouped();
+}
+
+void System::clearGrouped() {
+	_waitForAllGroupedTimer.cancel();
 	_lastForwardedCount = 0;
 	_lastHistoryItemId = FullMsgId();
 	_lastHistorySessionId = 0;
@@ -1290,6 +1320,49 @@ rpl::producer<ChangeType> System::settingsChanged() const {
 
 void System::notifySettingsChanged(ChangeType type) {
 	return _settingsChanged.fire(std::move(type));
+}
+
+bool System::setEnabled(bool enabled) {
+	auto &settings = Core::App().settings();
+	const auto desktop = settings.desktopNotify();
+	const auto sound = settings.soundNotify();
+	const auto flash = settings.flashBounceNotify();
+	if (desktop == enabled && (enabled || (!sound && !flash))) {
+		return false;
+	}
+	settings.setDesktopNotify(enabled);
+	if (enabled) {
+		if (!sound && settings.rememberedSoundNotifyFromTray()) {
+			settings.setSoundNotify(true);
+			settings.setRememberedSoundNotifyFromTray(false);
+		}
+		if (!flash && settings.rememberedFlashBounceNotifyFromTray()) {
+			settings.setFlashBounceNotify(true);
+			settings.setRememberedFlashBounceNotifyFromTray(false);
+		}
+	} else {
+		if (desktop || sound) {
+			settings.setRememberedSoundNotifyFromTray(sound);
+		}
+		if (desktop || flash) {
+			settings.setRememberedFlashBounceNotifyFromTray(flash);
+		}
+		settings.setSoundNotify(false);
+		settings.setFlashBounceNotify(false);
+	}
+	Core::App().saveSettingsDelayed();
+	if (desktop != enabled) {
+		notifySettingsChanged(ChangeType::DesktopEnabled);
+	} else if (!enabled) {
+		clearPending();
+	}
+	if (sound != settings.soundNotify()) {
+		notifySettingsChanged(ChangeType::SoundEnabled);
+	}
+	if (flash != settings.flashBounceNotify()) {
+		notifySettingsChanged(ChangeType::FlashBounceEnabled);
+	}
+	return true;
 }
 
 bool System::volumeSupported() const {
@@ -1710,7 +1783,8 @@ void Manager::notificationReplied(
 		? sublist->sublistPeer()->id
 		: id.contextId.monoforumPeerId;
 
-	auto message = Api::MessageToSend(Api::SendAction(history));
+	auto message = Api::MessageToSend(
+		Api::SendAction::FromOutsideChat(history));
 	message.textWithTags = reply;
 	const auto replyToId = (id.msgId > 0 && !history->peer->isUser()
 		&& id.msgId != topicRootId)
@@ -1723,7 +1797,6 @@ void Manager::notificationReplied(
 		.topicRootId = topic ? topic->rootId() : 0,
 		.monoforumPeerId = monoforumPeerId,
 	};
-	message.action.clearDraft = false;
 	history->session().api().sendMessage(std::move(message));
 
 	if (item && item->isUnreadMention() && !item->isIncomingUnreadMedia()) {

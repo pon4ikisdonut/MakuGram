@@ -700,7 +700,7 @@ jobs:
     permissions:
       contents: write
     env:
-      APP_VERSION: "1.2.0"
+      APP_VERSION: "1.2.1"
 
     steps:
       - name: Checkout repository

@@ -54,6 +54,9 @@ constexpr auto kSearchPerPage = 50;
 	if (request.from) {
 		result += '\n' + QString::number(request.from->id.value);
 	}
+	if (request.savedPeer) {
+		result += u"\nsaved"_q + QString::number(request.savedPeer->id.value);
+	}
 	for (const auto &tag : request.tags) {
 		result += '\n';
 		if (const auto customId = tag.custom()) {
@@ -83,6 +86,12 @@ constexpr auto kSearchPerPage = 50;
 
 MessagesSearch::MessagesSearch(not_null<History*> history)
 : _history(history) {
+	_history->owner().itemRemoved(
+	) | rpl::filter([=](not_null<const HistoryItem*> item) {
+		return item->isRegular() && (item->history() == _history);
+	}) | rpl::on_next([=] {
+		_cacheOutdated = true;
+	}, _lifetime);
 }
 
 MessagesSearch::~MessagesSearch() {
@@ -93,13 +102,16 @@ MessagesSearch::~MessagesSearch() {
 void MessagesSearch::searchMessages(Request request) {
 	_history->owner().histories().cancelRequest(
 		base::take(_searchInHistoryRequest));
+	if (base::take(_cacheOutdated)) {
+		_cacheOfStartByToken.clear();
+	}
 	_request = std::move(request);
 	_offsetId = {};
 	searchRequest();
 }
 
 void MessagesSearch::searchMore() {
-	if (_searchInHistoryRequest || _requestId) {
+	if (!_offsetId || _searchInHistoryRequest || _requestId) {
 		return;
 	}
 	searchRequest();
@@ -119,7 +131,9 @@ void MessagesSearch::searchRequest() {
 		using Flag = MTPmessages_Search::Flag;
 		const auto from = _request.from;
 		const auto fromPeer = _history->peer->isUser() ? nullptr : from;
-		const auto savedPeer = _history->peer->isSelf() ? from : nullptr;
+		const auto savedPeer = _history->peer->isSelf()
+			? from
+			: _request.savedPeer;
 		auto queryText = _request.query;
 		while (queryText.endsWith('*')) {
 			queryText.chop(1);
@@ -180,13 +194,15 @@ void MessagesSearch::searchReceived(
 	if (requestId != _requestId) {
 		return;
 	}
+	const auto weak = base::make_weak(this);
+	const auto peer = _history->peer;
 	auto &owner = _history->owner();
 	auto found = result.match([&](const MTPDmessages_messages &data) {
 		if (_requestId != 0) {
 			// Don't apply cached data!
 			owner.processUsers(data.vusers());
 			owner.processChats(data.vchats());
-			_history->peer->processTopics(data.vtopics());
+			peer->processTopics(data.vtopics());
 		}
 		auto items = HistoryItemsFromTL(&owner, data.vmessages().v);
 		const auto total = int(items.size());
@@ -196,7 +212,7 @@ void MessagesSearch::searchReceived(
 			// Don't apply cached data!
 			owner.processUsers(data.vusers());
 			owner.processChats(data.vchats());
-			_history->peer->processTopics(data.vtopics());
+			peer->processTopics(data.vtopics());
 		}
 		auto items = HistoryItemsFromTL(&owner, data.vmessages().v);
 		// data.vnext_rate() is used only in global search.
@@ -208,14 +224,14 @@ void MessagesSearch::searchReceived(
 			// Don't apply cached data!
 			owner.processUsers(data.vusers());
 			owner.processChats(data.vchats());
-			if (const auto channel = _history->peer->asChannel()) {
+			if (const auto channel = peer->asChannel()) {
 				channel->ptsReceived(data.vpts().v);
 			} else {
 				LOG(("API Error: "
 					"received messages.channelMessages when no channel "
 					"was passed!"));
 			}
-			_history->peer->processTopics(data.vtopics());
+			peer->processTopics(data.vtopics());
 		}
 		auto items = HistoryItemsFromTL(&owner, data.vmessages().v);
 		const auto filtered = int(data.vmessages().v.size()) - int(items.size());
@@ -224,6 +240,9 @@ void MessagesSearch::searchReceived(
 	}, [](const MTPDmessages_messagesNotModified &data) {
 		return FoundMessages{};
 	});
+	if (!weak) {
+		return;
+	}
 	if (!_offsetId) {
 		_cacheOfStartByToken.emplace(nextToken, result);
 	}
