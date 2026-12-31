@@ -534,9 +534,11 @@ jobs:
           retention-days: 30
 
   release:
-    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && github.event_name == 'push' && github.ref == 'refs/heads/makugram' && !cancelled() && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success')
+    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && github.event_name == 'push' && github.ref == 'refs/heads/makugram' && !cancelled() && (needs.windows.result == 'success' || needs.linux.result == 'success')
     name: Publish GitHub Release
-    needs: [windows, linux, linux-packages, macos]
+    needs: [windows, linux, linux-packages]
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -547,13 +549,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download Windows and Linux artifacts
         uses: actions/download-artifact@v7
         with:
-          pattern: MakuGramR-*
+          pattern: MakuGramR-{win,Setup,linux}-*
           path: release_assets
 
       - name: Prepare release files
+        id: prepare
         env:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
@@ -563,7 +566,7 @@ jobs:
           ls -la release_dist/
           VERSION=$(grep -oP 'kVersion\s*=\s*"\K[^"]+' Telegram/SourceFiles/makugram/makugram_updater.h 2>/dev/null || echo "$APP_VERSION")
           TAG="v${VERSION}-b${{ github.run_number }}"
-          echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           TITLE=$(echo "$COMMIT_MSG" | head -n 1)
           if [ -z "$TITLE" ]; then
             TITLE="$TAG"
@@ -573,7 +576,7 @@ jobs:
       - name: Create or update Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
+          tag_name: ${{ steps.prepare.outputs.tag }}
           name: ${{ env.RELEASE_NAME }}
           generate_release_notes: true
           files: release_dist/*
@@ -581,3 +584,29 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-macos:
+    name: Attach available macOS archives
+    needs: [release, macos]
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      (needs.macos.result == 'success' || needs.macos.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: MakuGramR-macos-*
+          merge-multiple: true
+          path: macos_assets
+      - name: Upload to the release from this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          archives=(macos_assets/MakuGramR-macos-*.zip)
+          if (( ${#archives[@]} )); then
+            gh release upload "$TAG" "${archives[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
