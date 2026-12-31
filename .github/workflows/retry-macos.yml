@@ -1,0 +1,44 @@
+name: Retry unavailable macOS runner
+
+on:
+  workflow_run:
+    workflows: [Build MakuGram]
+    types: [completed]
+    branches: [makugram]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.repository == 'pon4ikisdonut/MakuGram' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry only if GitHub never assigned a Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ github.event.workflow_run.id }}
+          BUILD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          job=$(gh api "$repo/actions/runs/$BUILD_ID/jobs" --jq '
+            .jobs[] | select(.name == "macOS universal libraries"
+              and .conclusion == "cancelled" and (.runner_name // "") == ""
+              and (.steps | length) == 0) | .id')
+          [[ -n "$job" ]] || exit 0
+          reason=$(gh api "$repo/check-runs/$job/annotations" --jq '.[].message')
+          [[ "$reason" == *"not acquired by Runner"* ]] || exit 0
+
+          # Ignore superseded builds. Allow this workflow to be added mid-build.
+          head=$(gh api "$repo/branches/makugram" --jq .commit.sha)
+          if [[ "$head" != "$BUILD_SHA" ]]; then
+            changes=$(gh api "$repo/compare/$BUILD_SHA...$head" --jq '.files[].filename')
+            [[ "$changes" == ".github/workflows/retry-macos.yml" ]] || exit 0
+          fi
+          gh api --method POST "$repo/actions/jobs/$job/rerun"
