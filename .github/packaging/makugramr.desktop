@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=MakuGramR
+Comment=Telegram desktop client
+Exec=/usr/bin/makugramr -- %U
+Icon=makugramr
+Terminal=false
+Type=Application
+Categories=Chat;Network;InstantMessaging;Qt;
+MimeType=x-scheme-handler/tg;x-scheme-handler/tonsite;x-scheme-handler/ton;
+Keywords=Telegram;Chat;Messenger;
+X-GNOME-UsesNotifications=true

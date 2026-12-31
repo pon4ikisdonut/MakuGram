@@ -1,0 +1,27 @@
+name: makugramr
+arch: amd64
+platform: linux
+version: "${APP_VERSION}"
+release: "${GITHUB_RUN_NUMBER}"
+maintainer: pon4ikisdonut <pon4ikisdonut@users.noreply.github.com>
+description: MakuGramR desktop messaging client based on Telegram Desktop
+homepage: https://github.com/pon4ikisdonut/MakuGram
+license: GPL-3.0-or-later
+overrides:
+  deb:
+    depends: [libc6, libstdc++6, libx11-6, libgl1, libfontconfig1]
+  archlinux:
+    depends: [glibc, gcc-libs, libx11, libglvnd, fontconfig]
+  rpm:
+    depends: [glibc, libstdc++, libX11.so.6()(64bit), libGL.so.1()(64bit), libfontconfig.so.1()(64bit)]
+contents:
+  - src: payload/Telegram
+    dst: /usr/bin/makugramr
+    file_info:
+      mode: 0755
+  - src: .github/packaging/makugramr.desktop
+    dst: /usr/share/applications/makugramr.desktop
+  - src: Telegram/Resources/art/icon256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/makugramr.png
+  - src: LICENSE
+    dst: /usr/share/licenses/makugramr/LICENSE

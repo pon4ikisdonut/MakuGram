@@ -461,7 +461,9 @@ public:
 #elif defined(Q_OS_MAC)
 			packages = { u"MakuGramR-macos-%1.zip"_q.arg(QSysInfo::buildCpuArchitecture()) };
 #elif defined(Q_OS_LINUX)
-			if (QSysInfo::buildCpuArchitecture() == u"x86_64"_q) {
+			// System packages are upgraded by the distribution's package manager.
+			if (QSysInfo::buildCpuArchitecture() == u"x86_64"_q
+					&& (cExeDir() + cExeName()) != u"/usr/bin/makugramr"_q) {
 				packages = { u"MakuGramR-linux-x64.txz"_q, u"MakuGramR-linux-x64.tar.xz"_q,
 					u"MakuGramR-linux-x64.tar.gz"_q, u"MakuGramR-linux-x64.AppImage"_q };
 			}
@@ -563,7 +565,7 @@ private:
 			auto weakActionBtn = std::make_shared<QPointer<Ui::RoundButton>>();
 
 			const auto actionBtn = box->addButton(
-				Platform::IsMac()
+				(Platform::IsMac() || release.asset.url.isEmpty())
 					? Tr::Value(u"Скачать обновление"_q, u"Download Update"_q)
 					: Tr::Value(u"Скачать и обновить"_q, u"Download & Update"_q),
 				[=]() {

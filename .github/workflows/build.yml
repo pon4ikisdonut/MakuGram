@@ -7,7 +7,7 @@ on:
       build_macos:
         description: Include macOS builds for Apple Silicon and Intel
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -409,276 +409,117 @@ jobs:
           path: artifact/MakuGramR-linux-x64.txz
           retention-days: 30
 
+  linux-packages:
+    name: Linux packages (Arch, Debian, RPM)
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: MakuGramR-linux-x64
+      - name: Package and verify Linux clients
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cpio desktop-file-utils rpm2cpio zstd
+          bash .github/scripts/package-linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MakuGramR-linux-packages
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 30
+
+  macos-libraries:
+    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && ((github.event_name == 'push' && github.ref == 'refs/heads/makugram') || inputs.build_macos)
+    name: macOS universal libraries
+    runs-on: macos-26
+    permissions:
+      contents: read
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          submodules: recursive
+      - name: Identify toolchain
+        id: key
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-build-version)
+          echo "key=mac-libs-v1-$sdk-${{ hashFiles('source/Telegram/build/prepare/**', 'source/Telegram/build/qt_version.py') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: libraries
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ steps.key.outputs.key }}
+      - name: Prepare static libraries for both architectures
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: |
+          brew install automake libtool meson nasm ninja pkg-config wget gnu-tar
+          # Only release Qt is needed. Avoid a second universal debug build.
+          sed -i '' -e 's/CONFIGURATIONS=-debug-and-release/CONFIGURATIONS=-release/' \
+            -e '/-force-debug-info /d' source/Telegram/build/prepare/prepare.py
+          bash source/Telegram/build/prepare/mac.sh silent
+          bash source/Telegram/build/libraries_prune.sh Libraries local \
+            -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' \
+            -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' \
+            -o -name 'macos_toolchain.json' -o -path '*/objects-*' -o -path '*/patches/*' -o -perm +111
+      - uses: actions/cache/save@v6
+        if: steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ steps.key.outputs.key }}
+
   macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_macos && (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram')
+    needs: macos-libraries
     name: macOS (${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            arch: arm64
-            xcode: Xcode_26.3
-          - os: macos-26-intel
-            arch: x86_64
-            xcode: Xcode
-
-    env:
-      GIT: https://github.com
-      CMAKE_GENERATOR: Ninja
-      CMAKE_BUILD_TYPE: Release
-      TDE2E: "51743dfd01dff6179e2d8f7095729caa4e2222e9"
-      WEBRTC: "b0f60203a4348eb4062346a18276170a499f9234"
-      TLOTTIE: "92df98dc209bc39b1e567ec74a8c86a0af5239de"
-      WALLET_ENGINE: "e59e0d89d7ee90c388bf36e3334c5b276f396697"
-      TINYASR: "e034289132667fa8e87dd8d474a4dc59d447b2dc"
-      TINYLID: "dc720ee2289ff0cbf5959a888294be1b928ac072"
-      TMATH: "07d318749f99f6fb876d94191fb816595eb32eb3"
-      TMARKDOWN: "dd7cf4866be733acc1e22becc257143f4720c198"
-      RUST_PATCHES: "9fe617ab53d7699e9f7d39c6f6f4104b1b48e50b"
-      RUST_TOOLCHAIN: "1.96.1"
-
+        arch: [arm64, x86_64]
     steps:
-      - name: Get repository name
-        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
-
-      - name: Clone
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
+          path: source
           submodules: recursive
-          path: ${{ env.REPO_NAME }}
-
-      - name: Install Homebrew dependencies
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            Libraries
+            ThirdParty
+          key: ${{ needs.macos-libraries.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Build and sign application
+        working-directory: source
         run: |
-          test "$(uname -m)" = "${{ matrix.arch }}"
-          sudo xcode-select -s "/Applications/${{ matrix.xcode }}.app/Contents/Developer"
-          ffmpeg_formula=ffmpeg@8
-          if ! brew info "$ffmpeg_formula" >/dev/null 2>&1; then
-            ffmpeg_formula=ffmpeg
-          fi
-          libs="ada-url dav1d $ffmpeg_formula jpeg-xl libavif libheif minizip openal-soft openh264 openssl opus qtbase qtimageformats qtshadertools qtsvg xz"
-          brew install autoconf automake boost cmake libtool ninja pkg-config $libs
-          BREW_PREFIX="$(brew --prefix)"
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix "$ffmpeg_formula"):$BREW_PREFIX/opt/openal-soft" >> $GITHUB_ENV
-          echo "MACOSX_DEPLOYMENT_TARGET=$(grep 'set(QT_SUPPORTED_MIN_MACOS_VERSION' "$BREW_PREFIX/opt/qtbase/lib/cmake/Qt6/Qt6ConfigExtras.cmake" | sed -E 's/^.*"(.*)"\)$/\1/')" >> $GITHUB_ENV
-          echo "LibrariesPath=$(pwd)" >> $GITHUB_ENV
-          xcodebuild -version > CACHE_KEY.txt
-          brew list --versions $libs >> CACHE_KEY.txt
-          echo "$GITHUB_WORKSPACE" >> CACHE_KEY.txt
-          echo "CACHE_KEY=$(md5 -q CACHE_KEY.txt)" >> $GITHUB_ENV
-          echo "RNNOISE=$(curl -sSL --header 'Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}' https://api.github.com/repos/xiph/rnnoise/git/refs/heads/master | jq -r .object.sha)" >> $GITHUB_ENV
-
-      - name: Restore Rust libraries cache
-        id: cache-tdesktop-rust
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/tdesktop_rust
-          key: ${{ runner.OS }}-${{ matrix.arch }}-tdesktop-rust-${{ env.TLOTTIE }}-${{ env.WALLET_ENGINE }}-${{ env.TINYASR }}-${{ env.TINYLID }}-${{ env.TMATH }}-${{ env.TMARKDOWN }}-${{ env.RUST_PATCHES }}-${{ env.RUST_TOOLCHAIN }}-${{ env.CACHE_KEY }}
-
-      - name: Build Rust libraries
-        if: steps.cache-tdesktop-rust.outputs.cache-hit != 'true'
-        run: |
-          cd "$LibrariesPath"
-          export RUSTUP_HOME="$LibrariesPath/rustup"
-          export CARGO_HOME="$LibrariesPath/cargo"
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o rustup-init.sh
-          sh rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
-          export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN"
-          export PATH="$CARGO_HOME/bin:$PATH"
-
-          git init rust-patches
-          cd rust-patches
-          git remote add origin "$GIT/desktop-app/patches.git"
-          git fetch --depth=1 origin "$RUST_PATCHES"
-          git reset --hard FETCH_HEAD
-          cd "$LibrariesPath"
-
-          git init tlottie
-          cd tlottie
-          git remote add origin "$GIT/dkaraush/tlottie.git"
-          git fetch --depth=1 origin "$TLOTTIE"
-          git reset --hard FETCH_HEAD
-          cd "$LibrariesPath"
-
-          export GIT_LFS_SKIP_SMUDGE=1
-          git init wallet-engine
-          cd wallet-engine
-          git remote add origin "$GIT/i582/wallet-engine.git"
-          git fetch --depth=1 origin "$WALLET_ENGINE"
-          git reset --hard FETCH_HEAD
-          git apply ../rust-patches/wallet-engine.patch
-          cd "$LibrariesPath"
-
-          git init tinyasr
-          cd tinyasr
-          git remote add origin "$GIT/dkaraush/tinyasr.git"
-          git sparse-checkout set --cone include src
-          git fetch --depth=1 --filter=blob:none origin "$TINYASR"
-          git checkout FETCH_HEAD
-          cd "$LibrariesPath"
-
-          git init tinylid
-          cd tinylid
-          git remote add origin "$GIT/dkaraush/tinylid.git"
-          git fetch --depth=1 origin "$TINYLID"
-          git reset --hard FETCH_HEAD
-          cd "$LibrariesPath"
-
-          git init tmath
-          cd tmath
-          git remote add origin "$GIT/desktop-app/tmath.git"
-          git fetch --depth=1 origin "$TMATH"
-          git reset --hard FETCH_HEAD
-          cd "$LibrariesPath"
-
-          git init tmarkdown
-          cd tmarkdown
-          git remote add origin "$GIT/desktop-app/tmarkdown.git"
-          git fetch --depth=1 origin "$TMARKDOWN"
-          git reset --hard FETCH_HEAD
-          cd "$LibrariesPath"
-
-          cargo new --lib --vcs none tdesktop_rust
-          cd tdesktop_rust
-          printf 'pub use ::tlottie;\npub use ::wallet_engine;\npub use ::tinyasr;\npub use ::tinylid;\npub use ::tmath_c;\npub use ::tmarkdown_c;\n' > src/lib.rs
-          cp ../rust-patches/tdesktop_rust/Cargo.toml ../rust-patches/tdesktop_rust/Cargo.lock .
-          # macOS 27 rejects SDK 27+ proc macros if rustc's strip misaligns their string table.
-          cargo rustc --locked --lib --release \
-            --crate-type staticlib --crate-type cdylib \
-            --config "profile.release.opt-level='z'" \
-            --config "profile.release.lto='thin'" \
-            --config "profile.release.codegen-units=1" \
-            --config "profile.release.panic='unwind'" \
-            --config "profile.release.package.tlottie.opt-level=3" \
-            --config "profile.release.package.tinyasr.opt-level=3" \
-            --config "profile.release.package.tinylid.opt-level=3" \
-            --config "profile.release.package.tmath.opt-level=3" \
-            --config "profile.release.package.tmarkdown.opt-level=3" \
-            --config "profile.release.build-override.strip=false" \
-            -- --print native-static-libs
-          install -d "$LibrariesPath/local/tdesktop_rust/lib" "$LibrariesPath/local/tdesktop_rust/include/tlottie" "$LibrariesPath/local/tdesktop_rust/include/wallet_engine" "$LibrariesPath/local/tdesktop_rust/include/tinyasr" "$LibrariesPath/local/tdesktop_rust/include/tinylid" "$LibrariesPath/local/tdesktop_rust/include/tmath" "$LibrariesPath/local/tdesktop_rust/include/tmarkdown"
-          install -m 644 target/release/libtdesktop_rust.a "$LibrariesPath/local/tdesktop_rust/lib/libtdesktop_rust.a"
-          install -m 644 ../tlottie/include/tlottie.h "$LibrariesPath/local/tdesktop_rust/include/tlottie/tlottie.h"
-          install -m 644 ../tinyasr/include/tinyasr.h "$LibrariesPath/local/tdesktop_rust/include/tinyasr/tinyasr.h"
-          install -m 644 ../tinylid/include/tinylid.h "$LibrariesPath/local/tdesktop_rust/include/tinylid/tinylid.h"
-          install -m 644 ../tmath/include/tmath.h "$LibrariesPath/local/tdesktop_rust/include/tmath/"
-          cp -R ../tmath/replay/. "$LibrariesPath/local/tdesktop_rust/include/tmath/"
-          install -m 644 ../tmarkdown/include/tmarkdown.h "$LibrariesPath/local/tdesktop_rust/include/tmarkdown/"
-          cargo run --manifest-path ../wallet-engine/bindgen/cpp/bindgen/Cargo.toml --locked -- \
-            --library --out-dir "$LibrariesPath/local/tdesktop_rust/include/wallet_engine" \
-            target/release/libtdesktop_rust.dylib
-
-      - name: Save Rust libraries cache
-        if: steps.cache-tdesktop-rust.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/tdesktop_rust
-          key: ${{ steps.cache-tdesktop-rust.outputs.cache-primary-key }}
-
-      - name: Restore RNNoise cache
-        id: cache-rnnoise
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/rnnoise
-          key: ${{ runner.OS }}-${{ matrix.arch }}-rnnoise-${{ env.RNNOISE }}-${{ env.CACHE_KEY }}
-
-      - name: Build RNNoise
-        if: steps.cache-rnnoise.outputs.cache-hit != 'true'
-        run: |
-          cd "$LibrariesPath"
-          git clone --depth=1 "$GIT/xiph/rnnoise.git"
-          cd rnnoise
-          ./autogen.sh
-          ./configure --prefix="$LibrariesPath/local/rnnoise" --disable-examples --disable-doc
-          make -j"$(sysctl -n hw.logicalcpu)"
-          make install
-
-      - name: Save RNNoise cache
-        if: steps.cache-rnnoise.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/rnnoise
-          key: ${{ steps.cache-rnnoise.outputs.cache-primary-key }}
-
-      - name: Restore WebRTC cache
-        id: cache-webrtc
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/tg_owt
-          key: ${{ runner.OS }}-${{ matrix.arch }}-webrtc-${{ env.WEBRTC }}-${{ env.CACHE_KEY }}
-
-      - name: Build WebRTC
-        if: steps.cache-webrtc.outputs.cache-hit != 'true'
-        run: |
-          cd "$LibrariesPath"
-          git init tg_owt
-          cd tg_owt
-          git remote add origin $GIT/desktop-app/tg_owt.git
-          git fetch --depth=1 origin $WEBRTC
-          git reset --hard FETCH_HEAD
-          git submodule update --init --recursive --depth=1
-
-          cmake -Bbuild . -DCMAKE_INSTALL_PREFIX="$LibrariesPath/local/tg_owt"
-          cmake --build build --parallel
-          cmake --install build
-
-      - name: Save WebRTC cache
-        if: steps.cache-webrtc.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/tg_owt
-          key: ${{ steps.cache-webrtc.outputs.cache-primary-key }}
-
-      - name: Restore TDE2E cache
-        id: cache-tde2e
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/tde2e
-          key: ${{ runner.OS }}-${{ matrix.arch }}-tde2e-${{ env.TDE2E }}-${{ env.CACHE_KEY }}
-
-      - name: Build TDE2E
-        if: steps.cache-tde2e.outputs.cache-hit != 'true'
-        run: |
-          cd "$LibrariesPath"
-          git init tde2e
-          cd tde2e
-          git remote add origin "$GIT/tdlib/td.git"
-          git fetch --depth=1 origin "$TDE2E"
-          git reset --hard FETCH_HEAD
-          cmake -Bbuild . -DCMAKE_INSTALL_PREFIX="$LibrariesPath/local/tde2e" -DTD_E2E_ONLY=ON
-          cmake --build build --parallel
-          cmake --install build
-
-      - name: Save TDE2E cache
-        if: steps.cache-tde2e.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.LibrariesPath }}/local/tde2e
-          key: ${{ steps.cache-tde2e.outputs.cache-primary-key }}
-
-      - name: Build
-        run: |
-          cd "$REPO_NAME"
-          export CMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH$(find "$LibrariesPath/local" -mindepth 1 -maxdepth 1 -type d -exec printf ':%s' {} +)"
-          cmake -Bbuild . \
+          brew install ninja
+          ./Telegram/configure.sh -GNinja -B "$PWD/build" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
+            '-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64' \
+            -DDESKTOP_APP_MAC_ARCH=${{ matrix.arch }} \
             -DTDESKTOP_API_ID=${{ secrets.TDESKTOP_API_ID || vars.TDESKTOP_API_ID || '611335' }} \
             -DTDESKTOP_API_HASH=${{ secrets.TDESKTOP_API_HASH || 'd524b414d21f4d37f08684c1df41ac9c' }} \
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON \
             -DDESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
             -DMAKUGRAM_BUILD_NUMBER=${{ github.run_number }}
-          cmake --build build --parallel
-          macdeployqt build/Telegram.app
-          lipo build/Telegram.app/Contents/MacOS/Telegram -verify_arch "${{ matrix.arch }}"
+          cmake --build build --target Telegram --parallel
           codesign --force --deep --sign - build/Telegram.app
 
       - name: Package artifact
         run: |
           mkdir -p artifact
           archive="artifact/MakuGramR-macos-${{ matrix.arch }}.zip"
-          ditto -c -k --keepParent "$REPO_NAME/build/Telegram.app" "$archive"
+          ditto -c -k --keepParent "source/build/Telegram.app" "$archive"
           unpacked="$RUNNER_TEMP/verify-macos-package"
           ditto -x -k "$archive" "$unpacked"
           test -x "$unpacked/Telegram.app/Contents/MacOS/Telegram"
@@ -693,9 +534,9 @@ jobs:
           retention-days: 30
 
   release:
-    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && github.event_name == 'push' && github.ref == 'refs/heads/makugram' && !cancelled() && !contains(needs.*.result, 'cancelled') && (needs.windows.result == 'success' || needs.linux.result == 'success')
+    if: (github.repository == 'pon4ikisdonut/MakuGramR' || github.repository == 'pon4ikisdonut/MakuGram') && github.event_name == 'push' && github.ref == 'refs/heads/makugram' && !cancelled() && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success')
     name: Publish GitHub Release
-    needs: [windows, linux]
+    needs: [windows, linux, linux-packages, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -709,6 +550,7 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v7
         with:
+          pattern: MakuGramR-*
           path: release_assets
 
       - name: Prepare release files
@@ -716,7 +558,8 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p release_dist
-          find release_assets -type f \( -name "*.exe" -o -name "*.zip" -o -name "*.txz" -o -name "*.tar.gz" \) -exec cp {} release_dist/ \;
+          find release_assets -type f \( -name "*.exe" -o -name "*.zip" -o -name "*.txz" -o -name "*.tar.gz" -o -name "*.pkg.tar.zst" -o -name "*.deb" -o -name "*.rpm" \) -exec cp {} release_dist/ \;
+          test -n "$(ls -A release_dist)"
           ls -la release_dist/
           VERSION=$(grep -oP 'kVersion\s*=\s*"\K[^"]+' Telegram/SourceFiles/makugram/makugram_updater.h 2>/dev/null || echo "$APP_VERSION")
           TAG="v${VERSION}-b${{ github.run_number }}"

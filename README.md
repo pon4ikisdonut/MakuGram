@@ -20,6 +20,23 @@ curl -fsSL https://raw.githubusercontent.com/pon4ikisdonut/MakuGram/makugram/ins
 
 На Linux со сборкой b48 или старше после выхода исправленной сборки один раз повторите команду установки выше. Дальнейшие обновления можно устанавливать кнопкой перезапуска в клиенте.
 
+**Системные пакеты Linux x86-64**
+
+Скачайте один подходящий файл из [релиза](https://github.com/pon4ikisdonut/MakuGram/releases/latest). Выполните команду в каталоге загрузки, где лежит только одна версия пакета.
+
+| Дистрибутив | Установка или обновление |
+| --- | --- |
+| Arch, Artix, Manjaro, EndeavourOS, CachyOS | `sudo pacman -U ./makugramr-*.pkg.tar.zst` |
+| Debian, Ubuntu, Linux Mint, Pop!_OS, Zorin OS | `sudo apt install ./makugramr*.deb` |
+| Fedora, Rocky Linux, AlmaLinux | `sudo dnf install ./makugramr*.rpm` |
+| openSUSE | `sudo zypper install ./makugramr*.rpm` |
+
+Запускайте клиент из меню приложений или командой `makugramr`. Для обновления скачайте новый пакет и повторите установку. Для других систем с glibc доступен переносимый архив `MakuGramR-linux-x64.txz`.
+
+**macOS**
+
+Для Apple Silicon выбирайте `MakuGramR-macos-arm64.zip`, для Intel — `MakuGramR-macos-x86_64.zip`. Распакуйте архив и перенесите `Telegram.app` в папку приложений под именем `MakuGramR.app`. Сборки подписаны локальной подписью ad hoc и не проходят нотарификацию Apple. При первом запуске macOS может заблокировать приложение.
+
 **Windows x64 · PowerShell**
 
 ```powershell
